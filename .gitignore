@@ -1,0 +1,9 @@
+build/
+PPSA27027/
+*.zip
+*.dll
+*.exe
+*.bin
+*.wav
+*.at9
+*.dds
