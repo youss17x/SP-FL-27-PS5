@@ -53,7 +53,7 @@ def patch_lapy(src: Path, dst: Path) -> None:
 def write_param_json(dst: Path) -> None:
     param = {
         "applicationCategoryType": 0,
-        "applicationDrmType": "standard",
+        "applicationDrmType": "free",
         "attribute": 0,
         "attribute2": 0,
         "attribute3": 4,

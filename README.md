@@ -60,6 +60,7 @@ All runtime data, saves, and settings live cleanly in `/data/spfl27`.
 - [prospero-win](https://github.com/mpereiraesaa/prospero-win), [PS5_Vulkan](https://github.com/mpereiraesaa/PS5_Vulkan), [PS5-Lapy-JB-Daemon](https://github.com/mpereiraesaa/PS5-Lapy-JB-Daemon), and `ps5-native-app-boilerplate` by mpereiraesaa.
 - [stb_truetype](https://github.com/nothings/stb) by Sean Barrett (Public Domain / MIT).
 - Wine, DXVK, Mesa, and LLVM.
+- Menu & PS5 Home screen background music (`bgm.wav` / `snd0.at9`): original audio created by the author with Suno.
 
 ## License
 
