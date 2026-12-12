@@ -2,7 +2,9 @@
 set -euo pipefail
 
 HERE=$(cd "$(dirname "$0")" && pwd)
-PW="${PROSPERO_WIN_DIR:?Set PROSPERO_WIN_DIR to your built prospero-win directory}"
+PC5="/home/neymar/projects/PC5"
+B="$PC5/.build"
+PW="$B/prospero-win"
 FOUNDATION="$PW/.deps/ps5-native-app-boilerplate"
 SDK="$FOUNDATION/.deps/native/ps5-payload-sdk"
 TOOL=$(ls "$FOUNDATION/build/host/ps5-native-tool-"* | head -n 1)
@@ -18,7 +20,7 @@ mkdir -p "$OUT_BUILD" "$OUT_APP/sce_sys" "$OUT_APP/sce_module"
 
 CC=(env PS5_PAYLOAD_SDK="$SDK" sh "$FOUNDATION/tooling/prospero-clang18")
 COMMON=(
-    -DPW_BUILD_ID=\"spfl27-ps5-1.0\"
+    -DPW_BUILD_ID=\"spfl27-ps5-1.1\"
     -O2 -Wall -Wextra -Werror -ffunction-sections -fdata-sections
     -I"$PW/include" -I"$PW/src" -I"$PW/native" -I"$PW/native/ps5log" -I"$HERE"
     -DPW_WINE64_SCRIPT=0 -DPW_WINE64_SECONDS=0 -DPW_WINE64_SCRIPT_CYCLES=0 -DPW_WINE64_WAIT_WATCHDOG=0

@@ -1,0 +1,713 @@
+/* SPDX-License-Identifier: GPL-3.0-or-later */
+/* SP FL 27 PS5 — Sider INI Manager, Saves Backup/Restore, Patch Installer,
+ * Gameplay Switcher, and USB-to-SSD Copier (pure POSIX, zero banned PS5 imports). */
+#ifndef SPFL27_TOOLS_H
+#define SPFL27_TOOLS_H
+
+#include <ctype.h>
+#include <dirent.h>
+#include <errno.h>
+#include <fcntl.h>
+#include <stdint.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <sys/stat.h>
+#include <time.h>
+#include <unistd.h>
+
+typedef void (*SpflProgressFn)(const char *title, const char *detail, float frac, void *ctx);
+
+typedef struct SpflSiderState {
+    int loaded;
+    int overlay;
+    int stadiums;
+    int scoreboards;
+    int kits;
+    int camera;
+    int weather_nets;
+} SpflSiderState;
+
+static int spfl_is_dir(const char *path)
+{
+    struct stat st;
+    return stat(path, &st) == 0 && S_ISDIR(st.st_mode);
+}
+
+static int spfl_ci_eq(const char *a, const char *b)
+{
+    while (*a && *b) {
+        int ca = tolower((unsigned char)*a++);
+        int cb = tolower((unsigned char)*b++);
+        if (ca != cb) return 0;
+    }
+    return *a == 0 && *b == 0;
+}
+
+static int spfl_ci_ends_with(const char *s, const char *suffix)
+{
+    size_t sl = strlen(s), xl = strlen(suffix);
+    return sl >= xl && spfl_ci_eq(s + sl - xl, suffix);
+}
+
+/* Case-insensitive substring search (avoids banned strcasestr on PS5). */
+static const char *spfl_ci_strstr(const char *hay, const char *needle)
+{
+    size_t nl = strlen(needle);
+    if (!nl) return hay;
+    for (const char *p = hay; *p; p++) {
+        size_t i = 0;
+        while (i < nl && p[i] && tolower((unsigned char)p[i]) == tolower((unsigned char)needle[i]))
+            i++;
+        if (i == nl) return p;
+    }
+    return NULL;
+}
+
+static int spfl_copy_file_chunked(const char *src, const char *dst, uint64_t *bytes_done,
+                                  uint64_t bytes_total, const char *title,
+                                  SpflProgressFn cb, void *ctx, uint64_t *last_ms)
+{
+    int in_fd = open(src, O_RDONLY);
+    if (in_fd < 0) return -1;
+    int out_fd = open(dst, O_WRONLY | O_CREAT | O_TRUNC, 0666);
+    if (out_fd < 0) { close(in_fd); return -1; }
+
+    static uint8_t buf[262144];
+    int rc = 0;
+    ssize_t r;
+    while ((r = read(in_fd, buf, sizeof(buf))) > 0) {
+        ssize_t off = 0;
+        while (off < r) {
+            ssize_t w = write(out_fd, buf + off, (size_t)(r - off));
+            if (w <= 0) { rc = -1; break; }
+            off += w;
+        }
+        if (rc) break;
+        if (bytes_done) *bytes_done += (uint64_t)r;
+        if (cb && last_ms) {
+            struct timespec ts;
+            clock_gettime(CLOCK_MONOTONIC, &ts);
+            uint64_t now = (uint64_t)ts.tv_sec * 1000u + (uint64_t)(ts.tv_nsec / 1000000);
+            if (now - *last_ms >= 200) {
+                *last_ms = now;
+                float frac = (bytes_total > 0 && bytes_done)
+                                 ? (float)((double)(*bytes_done) / (double)bytes_total)
+                                 : 0.0f;
+                if (frac > 1.0f) frac = 1.0f;
+                char detail[160];
+                if (bytes_total >= (100ULL << 20) && bytes_done) {
+                    snprintf(detail, sizeof(detail), "%.2f GB / %.2f GB",
+                             (double)(*bytes_done) / (1024.0 * 1024.0 * 1024.0),
+                             (double)bytes_total / (1024.0 * 1024.0 * 1024.0));
+                } else if (bytes_done) {
+                    snprintf(detail, sizeof(detail), "%.1f MB / %.1f MB",
+                             (double)(*bytes_done) / (1024.0 * 1024.0),
+                             (double)(bytes_total ? bytes_total : *bytes_done) / (1024.0 * 1024.0));
+                } else {
+                    snprintf(detail, sizeof(detail), "Copying...");
+                }
+                cb(title, detail, frac, ctx);
+            }
+        }
+    }
+    close(out_fd);
+    close(in_fd);
+    return rc;
+}
+
+static uint64_t spfl_dir_bytes(const char *dir, int *file_count)
+{
+    DIR *d = opendir(dir);
+    if (!d) return 0;
+    uint64_t total = 0;
+    struct dirent *e;
+    while ((e = readdir(d)) != NULL) {
+        if (e->d_name[0] == '.' && (e->d_name[1] == 0 || (e->d_name[1] == '.' && e->d_name[2] == 0)))
+            continue;
+        char path[1024];
+        if (snprintf(path, sizeof(path), "%s/%s", dir, e->d_name) >= (int)sizeof(path)) continue;
+        struct stat st;
+        if (stat(path, &st) != 0) continue;
+        if (S_ISDIR(st.st_mode)) {
+            total += spfl_dir_bytes(path, file_count);
+        } else if (S_ISREG(st.st_mode)) {
+            total += (uint64_t)st.st_size;
+            if (file_count) (*file_count)++;
+        }
+    }
+    closedir(d);
+    return total;
+}
+
+static int spfl_copy_tree(const char *src_dir, const char *dst_dir, uint64_t *bytes_done,
+                          uint64_t bytes_total, const char *title, SpflProgressFn cb,
+                          void *ctx, uint64_t *last_ms, int *copied_files)
+{
+    mkdirs(dst_dir);
+    DIR *d = opendir(src_dir);
+    if (!d) return -1;
+    struct dirent *e;
+    int rc = 0;
+    while ((e = readdir(d)) != NULL) {
+        if (e->d_name[0] == '.' && (e->d_name[1] == 0 || (e->d_name[1] == '.' && e->d_name[2] == 0)))
+            continue;
+        char sp[1024], dp[1024];
+        if (snprintf(sp, sizeof(sp), "%s/%s", src_dir, e->d_name) >= (int)sizeof(sp) ||
+            snprintf(dp, sizeof(dp), "%s/%s", dst_dir, e->d_name) >= (int)sizeof(dp))
+            continue;
+        struct stat st;
+        if (stat(sp, &st) != 0) continue;
+        if (S_ISDIR(st.st_mode)) {
+            if (spfl_copy_tree(sp, dp, bytes_done, bytes_total, title, cb, ctx, last_ms, copied_files) != 0) {
+                rc = -1;
+                break;
+            }
+        } else if (S_ISREG(st.st_mode)) {
+            if (spfl_copy_file_chunked(sp, dp, bytes_done, bytes_total, title, cb, ctx, last_ms) != 0) {
+                rc = -1;
+                break;
+            }
+            if (copied_files) (*copied_files)++;
+        }
+    }
+    closedir(d);
+    return rc;
+}
+
+/* ---- Sider sider.ini Reader & Editor ---- */
+static int sider_line_is_active(const char *ini, const char *needle)
+{
+    const char *p = ini;
+    while (*p) {
+        const char *eol = strchr(p, '\n');
+        size_t len = eol ? (size_t)(eol - p) : strlen(p);
+        const char *s = p;
+        while (len > 0 && (*s == ' ' || *s == '\t' || *s == '\r')) { s++; len--; }
+        if (len > 0 && *s != ';' && *s != '#') {
+            char line[512];
+            size_t cl = len < sizeof(line) - 1 ? len : sizeof(line) - 1;
+            memcpy(line, s, cl);
+            line[cl] = 0;
+            if (spfl_ci_strstr(line, needle)) return 1;
+        }
+        p = eol ? eol + 1 : p + strlen(p);
+    }
+    return 0;
+}
+
+static void sider_state_load(const char *game_dir, SpflSiderState *st)
+{
+    memset(st, 0, sizeof(*st));
+    st->overlay = 1;
+    st->stadiums = 1;
+    st->scoreboards = 1;
+    st->kits = 1;
+    st->camera = 1;
+    st->weather_nets = 1;
+    if (!game_dir || !game_dir[0]) return;
+
+    char path[1024];
+    snprintf(path, sizeof(path), "%s/SiderAddons/sider.ini", game_dir);
+    size_t len = 0;
+    uint8_t *buf = read_whole_file(path, 256 * 1024, &len);
+    if (!buf) return;
+    const char *ini = (const char *)buf;
+    st->loaded       = 1;
+    st->overlay      = sider_line_is_active(ini, "overlay.enabled = 1") || sider_line_is_active(ini, "overlay.enabled=1");
+    st->stadiums     = sider_line_is_active(ini, "stadiums.lua");
+    st->scoreboards  = sider_line_is_active(ini, "scoreboards.lua");
+    st->kits         = sider_line_is_active(ini, "kits.lua");
+    st->camera       = sider_line_is_active(ini, "camera.lua");
+    st->weather_nets = sider_line_is_active(ini, "weather.lua") || sider_line_is_active(ini, "nets.lua");
+    free(buf);
+}
+
+static int sider_state_save(const char *game_dir, const SpflSiderState *st)
+{
+    if (!game_dir || !game_dir[0]) return -1;
+    char path[1024];
+    snprintf(path, sizeof(path), "%s/SiderAddons/sider.ini", game_dir);
+    size_t len = 0;
+    uint8_t *buf = read_whole_file(path, 256 * 1024, &len);
+    if (!buf) return -1;
+
+    size_t cap = len + 4096;
+    char *out = malloc(cap);
+    if (!out) { free(buf); return -1; }
+    size_t olen = 0;
+
+    const char *p = (const char *)buf;
+    while (*p) {
+        const char *eol = strchr(p, '\n');
+        size_t llen = eol ? (size_t)(eol - p) : strlen(p);
+        char line[512];
+        size_t cl = llen < sizeof(line) - 1 ? llen : sizeof(line) - 1;
+        memcpy(line, p, cl);
+        line[cl] = 0;
+        while (cl > 0 && line[cl - 1] == '\r') line[--cl] = 0;
+
+        char *trim = line;
+        while (*trim == ' ' || *trim == '\t') trim++;
+
+        int want = -1;
+        if (spfl_ci_strstr(trim, "overlay.enabled")) {
+            snprintf(line, sizeof(line), "\toverlay.enabled = %d", st->overlay ? 1 : 0);
+        } else {
+            if (spfl_ci_strstr(trim, "stadiums.lua"))         want = st->stadiums;
+            else if (spfl_ci_strstr(trim, "scoreboards.lua")) want = st->scoreboards;
+            else if (spfl_ci_strstr(trim, "kits.lua"))        want = st->kits;
+            else if (spfl_ci_strstr(trim, "camera.lua"))      want = st->camera;
+            else if (spfl_ci_strstr(trim, "weather.lua") || spfl_ci_strstr(trim, "nets.lua"))
+                want = st->weather_nets;
+
+            if (want == 1 && *trim == ';') {
+                memmove(trim, trim + 1, strlen(trim));
+            } else if (want == 0 && *trim != ';' && *trim != 0) {
+                size_t rem = strlen(trim);
+                if ((size_t)(trim - line) + rem + 2 < sizeof(line)) {
+                    memmove(trim + 1, trim, rem + 1);
+                    *trim = ';';
+                }
+            }
+        }
+
+        size_t nl = strlen(line);
+        if (olen + nl + 3 < cap) {
+            memcpy(out + olen, line, nl);
+            olen += nl;
+            out[olen++] = '\r';
+            out[olen++] = '\n';
+        }
+        p = eol ? eol + 1 : p + strlen(p);
+    }
+
+    int rc = write_whole_file(path, out, olen);
+    free(out);
+    free(buf);
+    return rc;
+}
+
+/* Sync SiderAddons/sider.ini for Online Mode:
+ *   0 = Offline: FL_2027.exe, disable both NOBK & PESBUL livecpk/lua
+ *   1 = NOBK:    FL_2027.exe, enable NOBK livecpk/lua, disable PESBUL
+ *   2 = PESBUL:  FL_2027_Online.exe, enable PESBUL livecpk/lua, disable NOBK */
+static void sider_sync_online_mode(const char *game_dir, int online_mode)
+{
+    if (!game_dir || !game_dir[0]) return;
+    char path[1024];
+    snprintf(path, sizeof(path), "%s/SiderAddons/sider.ini", game_dir);
+    size_t len = 0;
+    uint8_t *buf = read_whole_file(path, 256 * 1024, &len);
+    if (!buf) return;
+
+    int pesbul_on = (online_mode == 2);
+    int nobk_on   = (online_mode == 1);
+    size_t cap = len + 4096;
+    char *out = malloc(cap);
+    if (!out) { free(buf); return; }
+    size_t olen = 0;
+    int seen_lua = 0, seen_cpk = 0;
+
+    const char *p = (const char *)buf;
+    while (*p) {
+        const char *eol = strchr(p, '\n');
+        size_t llen = eol ? (size_t)(eol - p) : strlen(p);
+        char line[512];
+        size_t cl = llen < sizeof(line) - 1 ? llen : sizeof(line) - 1;
+        memcpy(line, p, cl);
+        line[cl] = 0;
+        while (cl > 0 && line[cl - 1] == '\r') line[--cl] = 0;
+
+        char *trim = line;
+        while (*trim == ' ' || *trim == '\t') trim++;
+
+        if (spfl_ci_strstr(trim, "exe.name")) {
+            snprintf(line, sizeof(line), "\texe.name = \"%s\"",
+                     pesbul_on ? "\\FL_2027_Online.exe" : "\\FL_2027.exe");
+        } else if (spfl_ci_strstr(trim, "FL27OnlineMenu.lua")) {
+            seen_lua = 1;
+            snprintf(line, sizeof(line), "%s\tlua.module = \"FL27OnlineMenu.lua\"",
+                     pesbul_on ? "" : ";");
+        } else if (spfl_ci_strstr(trim, "FL27_ONLINE_TEAMPLAY1")) {
+            seen_cpk = 1;
+            snprintf(line, sizeof(line), "%s\tcpk.root = \".\\livecpk\\FL27_ONLINE_TEAMPLAY1\"",
+                     pesbul_on ? "" : ";");
+        } else if (spfl_ci_strstr(trim, "nobk_fl27") || spfl_ci_strstr(trim, "nobk_online.lua")) {
+            if (nobk_on && *trim == ';') {
+                memmove(trim, trim + 1, strlen(trim));
+            } else if (!nobk_on && *trim != ';' && *trim != 0) {
+                size_t rem = strlen(trim);
+                if ((size_t)(trim - line) + rem + 2 < sizeof(line)) {
+                    memmove(trim + 1, trim, rem + 1);
+                    *trim = ';';
+                }
+            }
+        }
+
+        size_t nl = strlen(line);
+        if (olen + nl + 3 < cap) {
+            memcpy(out + olen, line, nl);
+            olen += nl;
+            out[olen++] = '\r';
+            out[olen++] = '\n';
+        }
+        p = eol ? eol + 1 : p + strlen(p);
+    }
+
+    if (pesbul_on) {
+        if (!seen_cpk) {
+            const char *add = "\tcpk.root = \".\\livecpk\\FL27_ONLINE_TEAMPLAY1\"\r\n";
+            size_t al = strlen(add);
+            if (olen + al < cap) { memcpy(out + olen, add, al); olen += al; }
+        }
+        if (!seen_lua) {
+            const char *add = "\tlua.module = \"FL27OnlineMenu.lua\"\r\n";
+            size_t al = strlen(add);
+            if (olen + al < cap) { memcpy(out + olen, add, al); olen += al; }
+        }
+    }
+
+    (void)write_whole_file(path, out, olen);
+    free(out);
+    free(buf);
+}
+
+/* Sync <game_dir>/sys.ini SteamID:
+ *   pesbul_on == 1 -> persistent unique SteamID64 stored in <root>/pesbul_id.txt
+ *   pesbul_on == 0 -> restore default SteamID=2027 for Offline & NOBK */
+static void spfl_sync_sys_ini(const char *root, const char *game_dir, int pesbul_on)
+{
+    if (!root || !game_dir || !game_dir[0]) return;
+    char id_str[64] = "2027";
+    if (pesbul_on) {
+        char id_path[1024];
+        snprintf(id_path, sizeof(id_path), "%s/pesbul_id.txt", root);
+        size_t id_len = 0;
+        uint8_t *ibuf = read_whole_file(id_path, 128, &id_len);
+        if (ibuf && id_len >= 6) {
+            size_t n = 0;
+            while (n < id_len && n < sizeof(id_str) - 1 && ibuf[n] >= '0' && ibuf[n] <= '9') {
+                id_str[n] = (char)ibuf[n];
+                n++;
+            }
+            id_str[n] = 0;
+        }
+        free(ibuf);
+        if (strcmp(id_str, "2027") == 0 || strlen(id_str) < 6) {
+            struct timespec ts;
+            clock_gettime(CLOCK_REALTIME, &ts);
+            uint64_t seed = ((uint64_t)ts.tv_sec * 1000003ull) ^ (uint64_t)ts.tv_nsec ^ ((uint64_t)getpid() << 20);
+            seed ^= seed >> 17;
+            seed *= 0xbf58476d1ce4e5b9ull;
+            uint64_t uid = 0x464c000000000000ull | (seed & 0x0000ffffffffffffull);
+            snprintf(id_str, sizeof(id_str), "%llu", (unsigned long long)uid);
+            mkdirs(root);
+            (void)write_whole_file(id_path, id_str, strlen(id_str));
+        }
+    }
+
+    char ini_path[1024];
+    snprintf(ini_path, sizeof(ini_path), "%s/sys.ini", game_dir);
+    size_t len = 0;
+    uint8_t *buf = read_whole_file(ini_path, 16384, &len);
+    if (!buf) return;
+
+    size_t cap = len + 256;
+    char *out = malloc(cap);
+    if (!out) { free(buf); return; }
+    size_t olen = 0;
+    const char *p = (const char *)buf;
+    while (*p) {
+        const char *eol = strchr(p, '\n');
+        size_t llen = eol ? (size_t)(eol - p) : strlen(p);
+        char line[256];
+        size_t cl = llen < sizeof(line) - 1 ? llen : sizeof(line) - 1;
+        memcpy(line, p, cl);
+        line[cl] = 0;
+        while (cl > 0 && line[cl - 1] == '\r') line[--cl] = 0;
+
+        char *trim = line;
+        while (*trim == ' ' || *trim == '\t') trim++;
+        if (spfl_ci_strstr(trim, "SteamID") && strchr(trim, '=')) {
+            snprintf(line, sizeof(line), "SteamID=%s", id_str);
+        }
+        size_t nl = strlen(line);
+        if (olen + nl + 3 < cap) {
+            memcpy(out + olen, line, nl);
+            olen += nl;
+            out[olen++] = '\r';
+            out[olen++] = '\n';
+        }
+        p = eol ? eol + 1 : p + strlen(p);
+    }
+    (void)write_whole_file(ini_path, out, olen);
+    free(out);
+    free(buf);
+}
+
+/* ---- Count installed Stadium Packs in SiderAddons/content/stadium-server ---- */
+static int spfl_count_stadium_packs(const char *game_dir)
+{
+    if (!game_dir || !game_dir[0]) return 0;
+    char sdir[1024];
+    snprintf(sdir, sizeof(sdir), "%s/SiderAddons/content/stadium-server", game_dir);
+    DIR *d = opendir(sdir);
+    if (!d) return 0;
+    int count = 0;
+    struct dirent *e;
+    while ((e = readdir(d)) != NULL) {
+        if (e->d_name[0] == '.') continue;
+        char p[1024];
+        snprintf(p, sizeof(p), "%s/%s", sdir, e->d_name);
+        if (spfl_is_dir(p)) count++;
+    }
+    closedir(d);
+    return count;
+}
+
+/* ---- USB Path Helper ---- */
+static int find_usb_root(char *out, size_t sz)
+{
+    const char *usbs[] = { "/mnt/usb0", "/mnt/usb1", NULL };
+    for (int i = 0; usbs[i]; i++) {
+        if (spfl_is_dir(usbs[i])) {
+            snprintf(out, sz, "%s", usbs[i]);
+            return 0;
+        }
+    }
+    out[0] = 0;
+    return -1;
+}
+
+/* ---- Action 1: Backup Saves to USB ---- */
+static int tool_backup_saves(const char *root, char *msg, size_t msg_sz, SpflProgressFn cb, void *ctx)
+{
+    char usb[256], konami_src[1024], spgame_src[1024], dst_root[1024], dst_konami[1024], dst_spgame[1024];
+    if (find_usb_root(usb, sizeof(usb)) != 0) {
+        snprintf(msg, msg_sz, "No USB drive connected");
+        return -1;
+    }
+    snprintf(konami_src, sizeof(konami_src),
+             "%s/prefixes/spfl27/drive_c/users/prospero/Documents/KONAMI", root);
+    snprintf(spgame_src, sizeof(spgame_src),
+             "%s/prefixes/spfl27/drive_c/users/prospero/Documents/SPGAME", root);
+    snprintf(dst_root, sizeof(dst_root), "%s/SPFL27_BACKUP", usb);
+    snprintf(dst_konami, sizeof(dst_konami), "%s/KONAMI", dst_root);
+    snprintf(dst_spgame, sizeof(dst_spgame), "%s/SPGAME", dst_root);
+
+    uint64_t total = spfl_dir_bytes(konami_src, NULL) + spfl_dir_bytes(spgame_src, NULL);
+    if (total == 0) {
+        snprintf(msg, msg_sz, "No saves found to back up yet");
+        return -1;
+    }
+    uint64_t done = 0, last_ms = 0;
+    int files = 0;
+    if (cb) cb("Backing up Saves to USB...", "Copying...", 0.05f, ctx);
+    if (spfl_is_dir(konami_src))
+        spfl_copy_tree(konami_src, dst_konami, &done, total, "Backing up Saves to USB...", cb, ctx, &last_ms, &files);
+    if (spfl_is_dir(spgame_src))
+        spfl_copy_tree(spgame_src, dst_spgame, &done, total, "Backing up Saves to USB...", cb, ctx, &last_ms, &files);
+    snprintf(msg, msg_sz, "Backed up %d save files to %s/SPFL27_BACKUP", files, usb);
+    return 0;
+}
+
+/* ---- Action 2: Restore Saves from USB ---- */
+static int tool_restore_saves(const char *root, char *msg, size_t msg_sz, SpflProgressFn cb, void *ctx)
+{
+    char usb[256], src_konami[1024], src_spgame[1024], dst_konami[1024], dst_spgame[1024];
+    if (find_usb_root(usb, sizeof(usb)) != 0) {
+        snprintf(msg, msg_sz, "No USB drive connected");
+        return -1;
+    }
+    snprintf(src_konami, sizeof(src_konami), "%s/SPFL27_BACKUP/KONAMI", usb);
+    snprintf(src_spgame, sizeof(src_spgame), "%s/SPFL27_BACKUP/SPGAME", usb);
+    if (!spfl_is_dir(src_konami) && !spfl_is_dir(src_spgame)) {
+        snprintf(msg, msg_sz, "No backup found at %s/SPFL27_BACKUP", usb);
+        return -1;
+    }
+    snprintf(dst_konami, sizeof(dst_konami),
+             "%s/prefixes/spfl27/drive_c/users/prospero/Documents/KONAMI", root);
+    snprintf(dst_spgame, sizeof(dst_spgame),
+             "%s/prefixes/spfl27/drive_c/users/prospero/Documents/SPGAME", root);
+    uint64_t total = spfl_dir_bytes(src_konami, NULL) + spfl_dir_bytes(src_spgame, NULL);
+    uint64_t done = 0, last_ms = 0;
+    int files = 0;
+    if (cb) cb("Restoring Saves from USB...", "Copying...", 0.05f, ctx);
+    if (spfl_is_dir(src_konami))
+        spfl_copy_tree(src_konami, dst_konami, &done, total, "Restoring Saves from USB...", cb, ctx, &last_ms, &files);
+    if (spfl_is_dir(src_spgame))
+        spfl_copy_tree(src_spgame, dst_spgame, &done, total, "Restoring Saves from USB...", cb, ctx, &last_ms, &files);
+    snprintf(msg, msg_sz, "Restored %d save files from USB", files);
+    return 0;
+}
+
+/* ---- Action 3: Install Option File (EDIT00000000) & CPK Patches from USB ---- */
+static int tool_install_patches(const char *root, const char *game_dir, char *msg, size_t msg_sz,
+                                SpflProgressFn cb, void *ctx)
+{
+    char usb[256], pdir[1024];
+    if (find_usb_root(usb, sizeof(usb)) != 0) {
+        snprintf(msg, msg_sz, "No USB drive connected");
+        return -1;
+    }
+    if (!game_dir || !game_dir[0]) {
+        snprintf(msg, msg_sz, "Game folder not found");
+        return -1;
+    }
+    snprintf(pdir, sizeof(pdir), "%s/SPFL27_PATCHES", usb);
+    if (!spfl_is_dir(pdir)) {
+        snprintf(msg, msg_sz, "Put EDIT00000000 or .cpk files in %s/SPFL27_PATCHES", usb);
+        return -1;
+    }
+
+    uint64_t total = spfl_dir_bytes(pdir, NULL);
+    uint64_t done = 0, last_ms = 0;
+    int cpks = 0, edits = 0, mod_files = 0;
+
+    DIR *d = opendir(pdir);
+    if (!d) return -1;
+    struct dirent *e;
+    while ((e = readdir(d)) != NULL) {
+        if (e->d_name[0] == '.') continue;
+        char sp[1024], dp[1024];
+        snprintf(sp, sizeof(sp), "%s/%s", pdir, e->d_name);
+        if (spfl_ci_eq(e->d_name, "EDIT00000000")) {
+            char save_dir[1024], bak[1024];
+            snprintf(save_dir, sizeof(save_dir),
+                     "%s/prefixes/spfl27/drive_c/users/prospero/Documents/SPGAME/Football Life/2027/save",
+                     root);
+            mkdirs(save_dir);
+            snprintf(dp, sizeof(dp), "%s/EDIT00000000", save_dir);
+            snprintf(bak, sizeof(bak), "%s/EDIT00000000.bak", save_dir);
+            if (file_exists(dp)) (void)rename(dp, bak);
+            if (cb) cb("Installing Option File...", "EDIT00000000", 0.2f, ctx);
+            if (spfl_copy_file_chunked(sp, dp, &done, total, "Installing Patches...", cb, ctx, &last_ms) == 0)
+                edits++;
+        } else if (spfl_ci_ends_with(e->d_name, ".cpk") && !spfl_ci_eq(e->d_name, "dt18_all.cpk")) {
+            char dl_dir[1024];
+            snprintf(dl_dir, sizeof(dl_dir), "%s/download", game_dir);
+            mkdirs(dl_dir);
+            snprintf(dp, sizeof(dp), "%s/%s", dl_dir, e->d_name);
+            if (cb) cb("Installing CPK Patches...", e->d_name, total ? (float)done / (float)total : 0.5f, ctx);
+            if (spfl_copy_file_chunked(sp, dp, &done, total, "Installing CPK Patches...", cb, ctx, &last_ms) == 0)
+                cpks++;
+        } else if (spfl_ci_eq(e->d_name, "SiderAddons") && spfl_is_dir(sp)) {
+            snprintf(dp, sizeof(dp), "%s/SiderAddons", game_dir);
+            if (cb) cb("Installing Sider Mods...", "SiderAddons/", total ? (float)done / (float)total : 0.5f, ctx);
+            spfl_copy_tree(sp, dp, &done, total, "Installing Sider Mods...", cb, ctx, &last_ms, &mod_files);
+        } else if (spfl_ci_eq(e->d_name, "WEPES") && spfl_is_dir(sp)) {
+            snprintf(dp, sizeof(dp),
+                     "%s/prefixes/spfl27/drive_c/users/prospero/Documents/SPGAME/Football Life/WEPES",
+                     root);
+            if (cb) cb("Installing WEPES Imports...", "WEPES/", total ? (float)done / (float)total : 0.5f, ctx);
+            spfl_copy_tree(sp, dp, &done, total, "Installing WEPES Imports...", cb, ctx, &last_ms, &mod_files);
+        } else if (spfl_ci_eq(e->d_name, "NOBK-FL27-Online") && spfl_is_dir(sp)) {
+            if (cb) cb("Installing NOBK Online...", "NOBK-FL27-Online/", total ? (float)done / (float)total : 0.5f, ctx);
+            spfl_copy_tree(sp, game_dir, &done, total, "Installing NOBK Online...", cb, ctx, &last_ms, &mod_files);
+        } else if (spfl_ci_eq(e->d_name, "online_mod") && spfl_is_dir(sp)) {
+            snprintf(dp, sizeof(dp), "%s/online_mod", game_dir);
+            if (cb) cb("Installing NOBK Online...", "online_mod/", total ? (float)done / (float)total : 0.5f, ctx);
+            spfl_copy_tree(sp, dp, &done, total, "Installing NOBK Online...", cb, ctx, &last_ms, &mod_files);
+        } else if (spfl_ci_eq(e->d_name, "dinput8.dll")) {
+            snprintf(dp, sizeof(dp), "%s/dinput8.dll", game_dir);
+            if (cb) cb("Installing NOBK Online...", "dinput8.dll", total ? (float)done / (float)total : 0.5f, ctx);
+            if (spfl_copy_file_chunked(sp, dp, &done, total, "Installing NOBK Online...", cb, ctx, &last_ms) == 0)
+                mod_files++;
+        } else if (spfl_ci_eq(e->d_name, "FL_2027_Online.exe")) {
+            snprintf(dp, sizeof(dp), "%s/FL_2027_Online.exe", game_dir);
+            if (cb) cb("Installing PESBUL Online...", "FL_2027_Online.exe", total ? (float)done / (float)total : 0.5f, ctx);
+            if (spfl_copy_file_chunked(sp, dp, &done, total, "Installing PESBUL Online...", cb, ctx, &last_ms) == 0)
+                mod_files++;
+        }
+    }
+    closedir(d);
+    if (!edits && !cpks && !mod_files) {
+        snprintf(msg, msg_sz, "No EDIT00000000, .cpk, Sider, WEPES or NOBK in SPFL27_PATCHES");
+        return -1;
+    }
+    snprintf(msg, msg_sz, "Installed: %d Edit, %d CPK, %d Mod/NOBK file(s)", edits, cpks, mod_files);
+    return 0;
+}
+
+/* ---- Action 4: Gameplay Switcher (dt18_all.cpk) ---- */
+static int tool_switch_gameplay(const char *game_dir, char *msg, size_t msg_sz)
+{
+    if (!game_dir || !game_dir[0]) {
+        snprintf(msg, msg_sz, "Game folder not found");
+        return -1;
+    }
+    char cur[1024], orig[1024], custom[1024], usb[256], usb_gp[1024];
+    snprintf(cur, sizeof(cur), "%s/Data/dt18_all.cpk", game_dir);
+    snprintf(orig, sizeof(orig), "%s/Data/dt18_all.cpk.orig", game_dir);
+    snprintf(custom, sizeof(custom), "%s/Data/dt18_all.cpk.custom", game_dir);
+
+    /* First import custom dt18_all.cpk from USB:/SPFL27_PATCHES if provided */
+    if (find_usb_root(usb, sizeof(usb)) == 0) {
+        snprintf(usb_gp, sizeof(usb_gp), "%s/SPFL27_PATCHES/dt18_all.cpk", usb);
+        if (file_exists(usb_gp)) {
+            uint64_t dummy = 0;
+            if (!file_exists(orig) && file_exists(cur))
+                spfl_copy_file_chunked(cur, orig, &dummy, 0, NULL, NULL, NULL, NULL);
+            if (spfl_copy_file_chunked(usb_gp, custom, &dummy, 0, NULL, NULL, NULL, NULL) == 0 &&
+                spfl_copy_file_chunked(custom, cur, &dummy, 0, NULL, NULL, NULL, NULL) == 0) {
+                snprintf(msg, msg_sz, "Gameplay switched to Custom (imported from USB)");
+                return 0;
+            }
+        }
+    }
+
+    if (file_exists(orig) && file_exists(custom)) {
+        struct stat st_cur, st_orig;
+        if (stat(cur, &st_cur) == 0 && stat(orig, &st_orig) == 0) {
+            uint64_t dummy = 0;
+            if (st_cur.st_size == st_orig.st_size) {
+                spfl_copy_file_chunked(custom, cur, &dummy, 0, NULL, NULL, NULL, NULL);
+                snprintf(msg, msg_sz, "Gameplay switched to Custom (dt18_all.cpk)");
+            } else {
+                spfl_copy_file_chunked(orig, cur, &dummy, 0, NULL, NULL, NULL, NULL);
+                snprintf(msg, msg_sz, "Gameplay switched to FL27 Default");
+            }
+            return 0;
+        }
+    }
+    snprintf(msg, msg_sz, "Place custom dt18_all.cpk in USB:/SPFL27_PATCHES");
+    return -1;
+}
+
+/* ---- Action 5: Copy Game from USB to Internal SSD (/data/spfl27/game) ---- */
+static int tool_copy_to_ssd(const char *root, char *game_dir, size_t game_dir_sz,
+                            char *msg, size_t msg_sz, SpflProgressFn cb, void *ctx)
+{
+    char usb[256], src[1024], src_exe[1024], dst[1024];
+    if (find_usb_root(usb, sizeof(usb)) != 0) {
+        snprintf(msg, msg_sz, "No USB drive connected");
+        return -1;
+    }
+    snprintf(src, sizeof(src), "%s/SP Football Life 2027", usb);
+    snprintf(src_exe, sizeof(src_exe), "%s/FL_2027.exe", src);
+    if (!file_exists(src_exe)) {
+        snprintf(msg, msg_sz, "FL_2027.exe not found on %s", usb);
+        return -1;
+    }
+    snprintf(dst, sizeof(dst), "%s/game/SP Football Life 2027", root);
+    if (cb) cb("Scanning USB Game Folder...", "Counting files...", 0.02f, ctx);
+    int total_files = 0;
+    uint64_t total_bytes = spfl_dir_bytes(src, &total_files);
+    if (total_bytes == 0) {
+        snprintf(msg, msg_sz, "USB game folder appears empty");
+        return -1;
+    }
+    uint64_t done = 0, last_ms = 0;
+    int copied = 0;
+    if (spfl_copy_tree(src, dst, &done, total_bytes, "Copying Game to Internal SSD...", cb, ctx, &last_ms, &copied) != 0) {
+        snprintf(msg, msg_sz, "Copy failed (check free space on /data)");
+        return -1;
+    }
+    snprintf(game_dir, game_dir_sz, "%s", dst);
+    snprintf(msg, msg_sz, "Copied %d files (%.1f GB) to Internal SSD!", copied,
+             (double)done / (1024.0 * 1024.0 * 1024.0));
+    return 0;
+}
+
+#endif /* SPFL27_TOOLS_H */

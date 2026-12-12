@@ -2,25 +2,29 @@
   <img src="assets/icon0.png" width="140" alt="SP FL 27">
 </p>
 
-**SP FL 27** lets you play the PC version of *SP Football Life 2027* on a jailbroken PlayStation 5, using your own copy of the game. It gets its own native tile on the PS5 Home screen, called **SP FL 27** (title ID `PPSA27027`), complete with 4K Home screen artwork (`pic0.dds` / `pic1.dds`), Home screen music (`snd0.at9`), and a custom PS5 interface.
+**SP FL 27** lets you play the PC version of *SP Football Life 2027* on a jailbroken PlayStation 5, using your own copy of the game. It gets its own native tile on the PS5 Home screen, called **SP FL 27** (title ID `PPSA27027`), complete with 4K Home screen artwork (`pic0.dds` / `pic1.dds`), Home screen music (`snd0.at9`), a live animated PS5 interface & Splash Screen, built-in Sider, DualSense controls, and full Online support (**NOBK Online** & **PESBUL Online**).
 
 It runs the PC version of the game on PS5 with [prospero-win](https://github.com/mpereiraesaa/prospero-win) (Wine + DXVK + RADV) inside its own isolated data folder (`/data/spfl27`).
 
 **You need your own copy of the game. This project does not include it.** The repo and the release archive hold only code, build scripts, settings, and original artwork, plus open-source compatibility libraries built from source. Nothing in them comes from the game. SP FL 27 is not connected to SmokePatch, Konami, or Sony.
 
-## What it does
+## What's New in v1.1.0
 
-- Runs *SP Football Life 2027* (`FL_2027.exe`) directly from its own PS5 Home screen tile — your game folder is never modified.
-- Includes a custom PS5 glassmorphism UI with background music (`bgm.wav`) and a custom Splash Screen.
-- Built-in native PS5 **Settings** page (no Windows `Settings.exe` needed), controlled directly with the DualSense:
-  - **Resolution:** `1080p (1920×1080)`, `1440p (2560×1440)`, or `4K (3840×2160)`
-  - **120 FPS Frame Generation:** `OFF` / `ON` (for 120Hz displays)
-  - **In-Game Frame Rate:** `60 FPS` / `30 FPS`
-  - **Replays & Demo Frame Rate:** `60 FPS` / `30 FPS`
-  - **HDR Output:** `ON` / `OFF`
-  - **VSync:** `Enable 1`, `Enable 2`, or `OFF`
-- Automatically sets up `/data/spfl27` on first run with optimal game configuration (`CPU_TOPOLOGY=4:0,1,2,3`, 4 CPU cores, direct system calls / SUD, and default `Full Screen + 60 FPS + HDR + 1080p` in `settings.dat`).
-- Full DualSense support (native XInput in-game); hold **Options + Touchpad** for two seconds to return to the menu.
+- **Full Built-in Sider + DualSense Overlay Controls (No Keyboard Needed):**
+  - Custom `version_sider.dll` loader automatically injects `SiderAddons\sider.dll` cleanly after window creation (zero warnings in NOBK Online).
+  - Control Sider directly from your DualSense: **`L3 + R3`** toggles the Sider overlay; **`L1 / R1`** switches modules (Stadiums, Scoreboards, Kits, Camera...); **`D-Pad`** browses; **`Triangle`** toggles Manual/Auto.
+- **3-Way Online Mode Switcher (Offline / NOBK Online / PESBUL Online):**
+  - **OFF (Fast 4s Boot):** Instant offline launch (~4 seconds) without deleting `dinput8.dll`.
+  - **NOBK Online:** Full NOBK FL27 Online multiplayer (Divisions, Matchmaking, Friendly Lobbies, Co-op, 11v11) with zero warnings.
+  - **PESBUL Online:** Full PESBUL FL27 Online support (`FL_2027_Online.exe`) with automatic `sider.ini` isolation and automatic persistent `0x464c` Profile ID management in `sys.ini`.
+- **Native PS5 On-Screen Keyboard (`libSceImeDialog`):**
+  - Press **`Touchpad Click`** (single finger) anywhere inside the game to open the official PS5 keyboard and type directly into PES/FL27, NOBK, PESBUL, Master League, or Edit Mode — no external USB keyboard needed!
+- **Upgraded 3-Tab Luxury Glassmorphism Settings (`L1 / R1`):**
+  - **DISPLAY & GFX:** Resolution (`1080p` / `1440p` / `4K`), `120 FPS Frame Generation`, In-Game & Replay FPS, HDR, VSync, **DXVK FPS & Perf HUD**, **16x Anisotropic Filtering**, **3-Track Launcher Music Selector** (`Playlist / Track 1 / Track 2 / Track 3 / OFF`), and **Quick Launch (Skip Menu)** (hold `L1` or `Options` at boot to open the menu).
+  - **ONLINE & SIDER:** Online Mode switcher, Built-in Sider toggle, and live **Sider Mod Manager** (`sider.ini` toggles for Overlay, Stadium Server, Scoreboards, Kits, Camera, Weather & Nets).
+  - **TOOLS & PATCHES:** Live **System Health Check** banner (Storage USB/SSD, Sider + Stadium pack count, NOBK/PESBUL status, USB status), **Backup / Restore Saves** (`USB:/SPFL27_BACKUP/`), **1-Click Patch / Option File / CPK / Sider / NOBK / PESBUL Installer** (`USB:/SPFL27_PATCHES/`), **Gameplay Switcher** (`dt18_all.cpk`), and **Copy Game from USB to Internal SSD** with live progress bar.
+- **Live Animated Splash Screen & Launcher + Dynamic DualSense Lightbar:**
+  - Real-time 30 FPS neon animations on both the Splash Screen and Launcher, 3-track BGM playlist (`L1 / R1` to skip tracks on the Home screen), and dynamic DualSense Lightbar colors (Emerald = Offline, Cyan = NOBK, Purple = PESBUL, Gold = Settings).
 
 ## What you need
 
@@ -29,18 +33,38 @@ It runs the PC version of the game on PS5 with [prospero-win](https://github.com
 
 ## Putting it on the PS5
 
-1. Download **`PPSA27027-SP-FL-27-PS5.zip`** from this repo's [Releases](../../releases) page and unzip it.
+1. Download **`PPSA27027-SP-FL-27-PS5.zip`** from this repo's [Releases](../../releases) page and unzip it (or install/update directly from **ProsperoStore**).
 2. Copy the `PPSA27027` folder to `/data/homebrew/PPSA27027` on your PS5 over FTP (keep `0755` permissions on `eboot.bin`, `lapy.elf`, and `.prx` files). ShadowMount+ adds the **SP FL 27** tile to the Home screen.
 3. Place your **`SP Football Life 2027`** folder (containing `FL_2027.exe`) in any of these locations:
 
    | Location | Notes |
    | --- | --- |
-   | `USB/SP Football Life 2027/` | Root of USB0 / USB1 / EXT0 / EXT1 (recommended) |
+   | `/data/spfl27/game/SP Football Life 2027/` | Internal PS5 SSD (fastest boot — use built-in **Copy to Internal SSD** tool!) |
+   | `USB/SP Football Life 2027/` | Root of USB0 / USB1 / EXT0 / EXT1 |
    | `/data/SP Football Life 2027/` | Internal PS5 storage |
    | `/data/games/SP Football Life 2027/` | Internal PS5 storage |
    | `/data/homebrew/PPSA27027/game/` | Inside the app folder itself |
 
 4. Open **SP FL 27** from the PS5 Home screen, adjust **SETTINGS** if desired, and press **PLAY**.
+
+### USB Folder Conventions (for Tools & Patches)
+
+| USB Path | Purpose |
+| --- | --- |
+| `USB:/SPFL27_BACKUP/` | Save backups & restores (`SPGAME` / `KONAMI`) |
+| `USB:/SPFL27_PATCHES/` | Drop `EDIT00000000`, `*.cpk`, `SiderAddons/`, `WEPES/`, `NOBK-FL27-Online/`, `FL_2027_Online.exe`, or custom `dt18_all.cpk` here and install with 1 click from **TOOLS & PATCHES** |
+
+### DualSense In-Game Shortcuts
+
+| Shortcut | Action |
+| --- | --- |
+| **`Touchpad Click`** | Open native **PS5 On-Screen Keyboard** |
+| **`L3 + R3`** | Toggle **Sider Overlay** (Stadiums, Scoreboards, Kits, Camera...) |
+| **`L1 / R1`** (while Sider is open) | Switch Sider module |
+| **`D-Pad`** (while Sider is open) | Browse stadiums / options |
+| **`Triangle`** (while Sider is open) | Toggle Manual / Automatic mode in Sider |
+| **`Options + Create`** (hold 1s) | Close game and return to launcher |
+| **`L1` or `Options`** (hold on boot) | Open launcher menu when **Quick Launch** is enabled |
 
 All runtime data, saves, and settings live cleanly in `/data/spfl27`.
 
@@ -48,8 +72,11 @@ All runtime data, saves, and settings live cleanly in `/data/spfl27`.
 
 | Path | What |
 | --- | --- |
-| `spfl27_console.c` | Custom PS5 UI, native Settings page, `settings.dat` writer, Splash Screen, and background music player |
-| `wine64_main.c` | PS5 native entry point isolated to `/data/spfl27` with custom Splash Screen hook |
+| `spfl27_console.c` | Custom PS5 UI, 3-tab Settings, live animated Splash & Launcher, 3-track BGM playlist, DualSense Lightbar, and `settings.dat` writer |
+| `spfl27_tools.h` | Sider `sider.ini` Mod Manager, NOBK/PESBUL isolation, `sys.ini` Profile ID manager, Save Backup/Restore, Patch Installer, Gameplay Switcher, and USB-to-SSD copier |
+| `spfl_ime_ps5.h` | Native PS5 On-Screen Keyboard (`libSceImeDialog`) with real VK keystroke injection |
+| `sider_loader/` | Custom `version_sider.dll` proxy that loads `SiderAddons\sider.dll` and adds DualSense `L3+R3` Sider overlay controls |
+| `wine64_main.c` | PS5 native entry point isolated to `/data/spfl27` with Splash Screen & PS5 Keyboard hooks |
 | `build.sh` | Builds and signs `PPSA27027/eboot.bin` with dynamic import verification |
 | `assemble.py` | Patches `lapy.elf` to `PPSA27027`, writes `param.json`, and assembles the app package |
 | `default_settings.dat` | Default `WECF` game settings (`Full Screen`, `60 FPS` In-Game & Replays, `HDR ON`, `1920×1080`) |
@@ -57,10 +84,11 @@ All runtime data, saves, and settings live cleanly in `/data/spfl27`.
 
 ## Credits
 
+- **PS5 Port & Features** by **Youss17x** (`@youss17x`).
 - [prospero-win](https://github.com/mpereiraesaa/prospero-win), [PS5_Vulkan](https://github.com/mpereiraesaa/PS5_Vulkan), [PS5-Lapy-JB-Daemon](https://github.com/mpereiraesaa/PS5-Lapy-JB-Daemon), and `ps5-native-app-boilerplate` by mpereiraesaa.
 - [stb_truetype](https://github.com/nothings/stb) by Sean Barrett (Public Domain / MIT).
 - Wine, DXVK, Mesa, and LLVM.
-- Menu & PS5 Home screen background music (`bgm.wav` / `snd0.at9`): original audio created by the author with Suno.
+- Menu & PS5 Home screen background music (`bgm.wav` / `bgm2.wav` / `bgm3.wav` / `snd0.at9`): original audio created by the author.
 
 ## License
 

@@ -715,6 +715,11 @@ typedef struct Loading {
 } Loading;
 
 /* The game has shown something: no more splash screen. */
+#ifndef PW_PC5
+#include "spfl_ime_ps5.h"
+static SpflImeState g_spfl_ime;
+#endif
+
 extern const uint32_t *spfl27_splash_next(const char *app, uint32_t step);
 extern void spfl27_splash_free(void);
 extern void spfl27_console_run(const char *root, const char *app, void (*play_fn)(const char *id));
@@ -2376,6 +2381,16 @@ int main(int argc, char **argv)
             pad.core.pressed_edges &= ~pc5_hidden;
             pad.core.released_edges &= ~pc5_hidden;
         }
+#else
+        uint32_t spfl_ime_held = pad.core.previous_buttons;
+        if (pad_read) {
+            uint32_t spfl_ime_hidden = spfl_ime_poll(&g_spfl_ime, pad.core.previous_buttons,
+                                                     pad.core.pressed_edges, pad.core.released_edges,
+                                                     pad.touch.fingers);
+            pad.core.previous_buttons &= ~spfl_ime_hidden;
+            pad.core.pressed_edges &= ~spfl_ime_hidden;
+            pad.core.released_edges &= ~spfl_ime_hidden;
+        }
 #endif
         /* XInput controller 0: the DualSense, and in a script build the
          * macro's controller added to it, every frame, so a scripted press
@@ -2525,6 +2540,35 @@ int main(int argc, char **argv)
                 posted++;
             }
             if (sent) pc5_game_keyboard_typed(&pc5_game, sent);
+        }
+#else
+        pad.core.previous_buttons = spfl_ime_held;
+        if (post_input && g_spfl_ime.typed < g_spfl_ime.length) {
+            uint16_t ch = g_spfl_ime.text[g_spfl_ime.typed];
+            uint32_t vk = 0;
+            int need_shift = 0;
+            int ok = 0;
+            if (spfl_ime_char_to_vk(ch, &vk, &need_shift)) {
+                PwWineInput seq[4];
+                int n = 0;
+                if (need_shift) seq[n++] = (PwWineInput){ PW_WINE_INPUT_KEY, 0x10, 0, 0, 1 };
+                seq[n++] = (PwWineInput){ PW_WINE_INPUT_KEY, vk, 0, 0, 1 };
+                seq[n++] = (PwWineInput){ PW_WINE_INPUT_KEY, vk, 0, 0, 0 };
+                if (need_shift) seq[n++] = (PwWineInput){ PW_WINE_INPUT_KEY, 0x10, 0, 0, 0 };
+                ok = 1;
+                for (int k = 0; k < n; k++) {
+                    if (post_input(&seq[k]) != 0) { ok = 0; break; }
+                    posted++;
+                }
+            } else {
+                PwWineInput unit = { PW_WINE_INPUT_CHAR, ch, 0, 0, 1 };
+                if (post_input(&unit) == 0) { ok = 1; posted++; }
+            }
+            if (ok) {
+                g_spfl_ime.typed++;
+                if (g_spfl_ime.typed >= g_spfl_ime.length)
+                    g_spfl_ime.typed = g_spfl_ime.length = 0;
+            }
         }
 #endif
         if (__atomic_load_n(&display_request, __ATOMIC_ACQUIRE) &&
