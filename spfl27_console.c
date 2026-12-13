@@ -1579,7 +1579,7 @@ static void render_settings(SpflCanvas *c, const SpflFont *font, int tab, int ro
         }
         draw_round_rect(c, px + 28.0f, py + ph - 72.0f, pw - 56.0f, 50.0f, 12.0f, rgba(8, 28, 38, 225));
         draw_text(c, font, 21.0f, 960, (int)(py + ph - 40.0f), rgba(155, 235, 200, 245),
-                  "Sider: L3+R3 Toggle • L1/R1 Mod • D-Pad Browse  |  PS5 Keyboard: Touchpad Click", 1);
+                  "Sider: L3+R3 Toggle • L1/R1 Mod • L2/R2 Cam -/+ • D-Pad Browse  |  Keyboard: Touchpad", 1);
     } else {
         /* System Health Check Banner */
         int has_game = game_dir[0] != 0;

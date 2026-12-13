@@ -11,9 +11,15 @@
  *          R1 / L1        : Next / Previous module (1 / ~)
  *          D-Pad R / L    : PageDown / PageUp (browse stadiums, kits, etc.)
  *          D-Pad Up / Dn  : Up / Down
- *          Triangle (Y)   : 9 (Stadium Server Manual/Auto)
- *          Square (X)     : 8 (Stadium Server option)
- *          Circle (B)     : 0 (Reset / Default)
+ *          R2 / L2        : + / - (Camera Zoom/Height/Angle, hold to repeat)
+ *          Triangle (Y)   : 9 (Camera prev property / Stadium Manual-Auto)
+ *          Circle (B)     : 0 (Camera next property / Reload maps)
+ *          Square (X)     : 8 (Camera restore default / Use favorite)
+ *          Cross (A)      : 7 (Set favorite / Away kit)
+ *          Right Stick    : Up=3 (Time), Right=4 (Weather), Down=5 (Effects), Left=6 (Home kit / Season)
+ *          L3 (tap)       : 2 (Kit Editor toggle)
+ *          R3 (tap)       : F3 (Search stadiums/balls; use Touchpad for PS5 keyboard)
+ *          OPTIONS (Start): Enter (Confirm search)
  */
 #define WIN32_LEAN_AND_MEAN
 #include <windows.h>
@@ -114,10 +120,12 @@ typedef DWORD (WINAPI *PFN_XInputGetState)(DWORD, MY_XINPUT_STATE *);
 #define BTN_DPAD_DOWN  0x0002
 #define BTN_DPAD_LEFT  0x0004
 #define BTN_DPAD_RIGHT 0x0008
+#define BTN_START      0x0010
 #define BTN_L3         0x0040
 #define BTN_R3         0x0080
 #define BTN_LB         0x0100
 #define BTN_RB         0x0200
+#define BTN_A          0x1000
 #define BTN_B          0x2000
 #define BTN_X          0x4000
 #define BTN_Y          0x8000
@@ -171,6 +179,10 @@ static DWORD WINAPI sider_loader_thread(LPVOID unused)
     BOOL overlay_open = FALSE;
     WORD prev_btns = 0;
     BOOL prev_combo = FALSE;
+    BOOL combo_used = FALSE;
+    BOOL prev_l2 = FALSE, prev_r2 = FALSE;
+    BOOL prev_rs_u = FALSE, prev_rs_d = FALSE, prev_rs_l = FALSE, prev_rs_r = FALSE;
+    DWORD l2_next_ms = 0, r2_next_ms = 0;
 
     for (;;) {
         if (!pXInputGetState) {
@@ -188,10 +200,19 @@ static DWORD WINAPI sider_loader_thread(LPVOID unused)
         if (pXInputGetState(0, &st) == 0) {
             WORD cur = st.Gamepad.wButtons;
             WORD edge = (WORD)(cur & ~prev_btns);
+            WORD rel  = (WORD)(prev_btns & ~cur);
             BOOL combo = ((cur & (BTN_L3 | BTN_R3)) == (BTN_L3 | BTN_R3));
+            BOOL l2 = (st.Gamepad.bLeftTrigger > 120);
+            BOOL r2 = (st.Gamepad.bRightTrigger > 120);
+            BOOL rs_u = (st.Gamepad.sThumbRY >  20000);
+            BOOL rs_d = (st.Gamepad.sThumbRY < -20000);
+            BOOL rs_r = (st.Gamepad.sThumbRX >  20000);
+            BOOL rs_l = (st.Gamepad.sThumbRX < -20000);
+            DWORD now = GetTickCount();
 
             if (combo && !prev_combo) {
                 overlay_open = !overlay_open;
+                combo_used = TRUE;
                 send_vkey(VK_SPACE);
             } else if (overlay_open && !combo) {
                 if (edge & BTN_RB)         send_vkey('1');
@@ -203,10 +224,41 @@ static DWORD WINAPI sider_loader_thread(LPVOID unused)
                 if (edge & BTN_Y)          send_vkey('9');
                 if (edge & BTN_X)          send_vkey('8');
                 if (edge & BTN_B)          send_vkey('0');
+                if (edge & BTN_A)          send_vkey('7');
+                if (edge & BTN_START)      send_vkey(VK_RETURN);
+
+                /* Right Stick: 3 (Time), 4 (Weather), 5 (Effects), 6 (Home Kit / Season) */
+                if (rs_u && !prev_rs_u)    send_vkey('3');
+                if (rs_r && !prev_rs_r)    send_vkey('4');
+                if (rs_d && !prev_rs_d)    send_vkey('5');
+                if (rs_l && !prev_rs_l)    send_vkey('6');
+
+                /* L3 tap -> '2' (Kit Editor), R3 tap -> F3 (Search), only if L3+R3 wasn't used */
+                if (!combo_used && (rel & BTN_L3)) send_vkey('2');
+                if (!combo_used && (rel & BTN_R3)) send_vkey(VK_F3);
+
+                /* L2 / R2 -> '-' / '+' (VK_OEM_MINUS / VK_OEM_PLUS) with hold-to-repeat
+                 * for Sider camera.lua (Zoom, Height, Angle, etc.). */
+                if (r2 && (!prev_r2 || (LONG)(now - r2_next_ms) >= 0)) {
+                    send_vkey(VK_OEM_PLUS);
+                    r2_next_ms = now + (prev_r2 ? 100 : 280);
+                }
+                if (l2 && (!prev_l2 || (LONG)(now - l2_next_ms) >= 0)) {
+                    send_vkey(VK_OEM_MINUS);
+                    l2_next_ms = now + (prev_l2 ? 100 : 280);
+                }
             }
+
+            if (!(cur & (BTN_L3 | BTN_R3))) combo_used = FALSE;
 
             prev_btns = cur;
             prev_combo = combo;
+            prev_l2 = l2;
+            prev_r2 = r2;
+            prev_rs_u = rs_u;
+            prev_rs_d = rs_d;
+            prev_rs_l = rs_l;
+            prev_rs_r = rs_r;
         }
         Sleep(45);
     }

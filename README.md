@@ -60,9 +60,12 @@ It runs the PC version of the game on PS5 with [prospero-win](https://github.com
 | --- | --- |
 | **`Touchpad Click`** | Open native **PS5 On-Screen Keyboard** |
 | **`L3 + R3`** | Toggle **Sider Overlay** (Stadiums, Scoreboards, Kits, Camera...) |
-| **`L1 / R1`** (while Sider is open) | Switch Sider module |
-| **`D-Pad`** (while Sider is open) | Browse stadiums / options |
-| **`Triangle`** (while Sider is open) | Toggle Manual / Automatic mode in Sider |
+| **`L1 / R1`** (while Sider is open) | Switch Sider module (`~` / `1`) |
+| **`D-Pad`** (while Sider is open) | Browse stadiums / kits / balls (`PageUp` / `PageDown` / `Up` / `Down`) |
+| **`L2 / R2`** (while Sider is open) | Decrease / Increase **Camera** & Kit values (`-` / `+`, hold to repeat) |
+| **`△ / ○ / □ / ✕`** (while Sider is open) | `9` / `0` / `8` / `7` (Camera property, Manual/Auto, Restore, Favorite, Away Kit) |
+| **`Right Stick ▲ / ► / ▼ / ◄`** (while Sider is open) | `3` / `4` / `5` / `6` (Time of Day, Weather, Effects, Home Kit / Season) |
+| **`L3` / `R3` tap** (while Sider is open) | `2` (Kit Editor) / `F3` (Search — use `Touchpad` to type, `OPTIONS` = `Enter`) |
 | **`Options + Create`** (hold 1s) | Close game and return to launcher |
 | **`L1` or `Options`** (hold on boot) | Open launcher menu when **Quick Launch** is enabled |
 
@@ -85,6 +88,9 @@ All runtime data, saves, and settings live cleanly in `/data/spfl27`.
 ## Credits
 
 - **PS5 Port & Features** by **Youss17x** (`@youss17x`).
+- **NOBK.Online** (`@nobkonline`) & **PESBUL** — community online servers & FL 27 online support.
+- **juce** — Sider 7 for PES 2021 / Football Life.
+- **SmokePatch** — SP Football Life 2027.
 - [prospero-win](https://github.com/mpereiraesaa/prospero-win), [PS5_Vulkan](https://github.com/mpereiraesaa/PS5_Vulkan), [PS5-Lapy-JB-Daemon](https://github.com/mpereiraesaa/PS5-Lapy-JB-Daemon), and `ps5-native-app-boilerplate` by mpereiraesaa.
 - [stb_truetype](https://github.com/nothings/stb) by Sean Barrett (Public Domain / MIT).
 - Wine, DXVK, Mesa, and LLVM.
