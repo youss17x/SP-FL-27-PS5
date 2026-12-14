@@ -23,6 +23,8 @@
  */
 #define WIN32_LEAN_AND_MEAN
 #include <windows.h>
+#include <dwrite.h>
+#include "spfl_hud.h"
 #include <wchar.h>
 
 static HMODULE g_real_version = NULL;
@@ -121,6 +123,7 @@ typedef DWORD (WINAPI *PFN_XInputGetState)(DWORD, MY_XINPUT_STATE *);
 #define BTN_DPAD_LEFT  0x0004
 #define BTN_DPAD_RIGHT 0x0008
 #define BTN_START      0x0010
+#define BTN_BACK       0x0020
 #define BTN_L3         0x0040
 #define BTN_R3         0x0080
 #define BTN_LB         0x0100
@@ -131,6 +134,219 @@ typedef DWORD (WINAPI *PFN_XInputGetState)(DWORD, MY_XINPUT_STATE *);
 #define BTN_Y          0x8000
 
 static WCHAR g_sider_path[MAX_PATH];
+
+/* ---- Live Sider Overlay Prompt Translator (Keyboard -> PS5 DualSense) ---- */
+typedef HRESULT (WINAPI *PFN_DWriteCreateFactory)(DWRITE_FACTORY_TYPE, REFIID, IUnknown **);
+typedef HRESULT (STDMETHODCALLTYPE *PFN_CreateTextLayout)(
+    IDWriteFactory *, const WCHAR *, UINT32, IDWriteTextFormat *, FLOAT, FLOAT, IDWriteTextLayout **);
+
+static PFN_DWriteCreateFactory g_real_DWriteCreateFactory = NULL;
+static PFN_CreateTextLayout    g_real_CreateTextLayout    = NULL;
+static volatile LONG           g_in_search_ui             = 0;
+
+static int wcs_match_ci(const WCHAR *s, UINT32 rem, const WCHAR *tok, UINT32 tok_len)
+{
+    if (rem < tok_len) return 0;
+    for (UINT32 i = 0; i < tok_len; i++) {
+        WCHAR a = s[i], b = tok[i];
+        if (a >= L'A' && a <= L'Z') a = (WCHAR)(a + 32);
+        if (b >= L'A' && b <= L'Z') b = (WCHAR)(b + 32);
+        if (a != b) return 0;
+    }
+    return 1;
+}
+
+static UINT32 translate_sider_prompts(const WCHAR *src, UINT32 src_len, WCHAR *dst, UINT32 dst_cap)
+{
+    static const struct { const WCHAR *from; UINT32 flen; const WCHAR *to; UINT32 tlen; } map[] = {
+        { L"[PageUp]",   8, L"[D\x25C4]",  4 },  /* [D◄] */
+        { L"[PageDn]",   8, L"[D\x25BA]",  4 },  /* [D►] */
+        { L"[PageDown]",10, L"[D\x25BA]",  4 },  /* [D►] */
+        { L"[Space]",    7, L"[L3+R3]",    7 },
+        { L"[Enter]",    7, L"[OPT]",      5 },
+        { L"[DEL]",      5, L"[D\x25BC]",  4 },  /* [D▼] */
+        { L"[F3]",       4, L"[R3]",       4 },
+        { L"[0]",        3, L"[\x25CF]",   3 },  /* [●] Circle */
+        { L"[9]",        3, L"[\x25B2]",   3 },  /* [▲] Triangle */
+        { L"[8]",        3, L"[\x25A0]",   3 },  /* [■] Square */
+        { L"[7]",        3, L"[\x00D7]",   3 },  /* [×] Cross */
+        { L"[6]",        3, L"[R\x25C4]",  4 },  /* [R◄] */
+        { L"[5]",        3, L"[R\x25BC]",  4 },  /* [R▼] */
+        { L"[4]",        3, L"[R\x25BA]",  4 },  /* [R►] */
+        { L"[3]",        3, L"[R\x25B2]",  4 },  /* [R▲] */
+        { L"[2]",        3, L"[L3]",       4 },
+        { L"[1]",        3, L"[R1]",       4 },
+        { L"[~]",        3, L"[L1]",       4 },
+        { L"[-]",        3, L"[L2]",       4 },
+        { L"[+]",        3, L"[R2]",       4 },
+    };
+    UINT32 i = 0, o = 0;
+    while (i < src_len && o + 1 < dst_cap) {
+        if (src[i] == L'[') {
+            int matched = 0;
+            for (UINT32 k = 0; k < (UINT32)(sizeof(map) / sizeof(map[0])); k++) {
+                if (wcs_match_ci(src + i, src_len - i, map[k].from, map[k].flen)) {
+                    if (o + map[k].tlen < dst_cap) {
+                        wmemcpy(dst + o, map[k].to, map[k].tlen);
+                        o += map[k].tlen;
+                    }
+                    i += map[k].flen;
+                    matched = 1;
+                    break;
+                }
+            }
+            if (matched) continue;
+        }
+        dst[o++] = src[i++];
+    }
+    dst[o] = 0;
+    return o;
+}
+
+static HRESULT STDMETHODCALLTYPE hook_CreateTextLayout(
+    IDWriteFactory *This, const WCHAR *string, UINT32 len,
+    IDWriteTextFormat *format, FLOAT max_w, FLOAT max_h, IDWriteTextLayout **layout)
+{
+    if (string && len > 0 && len < 4096) {
+        int has_bracket = 0;
+        int is_searching = 0;
+        for (UINT32 i = 0; i < len; i++) {
+            if (string[i] == L'[') has_bracket = 1;
+            if (!is_searching && string[i] == L'S' &&
+                wcs_match_ci(string + i, len - i, L"Searching for:", 14)) {
+                is_searching = 1;
+            }
+        }
+        /* Sider renders the whole overlay text in one layout call; track search mode live. */
+        if (has_bracket || is_searching) {
+            InterlockedExchange(&g_in_search_ui, is_searching ? 1 : 0);
+        }
+        if (has_bracket) {
+            WCHAR buf[8192];
+            UINT32 new_len = translate_sider_prompts(string, len, buf, 8192);
+            return g_real_CreateTextLayout(This, buf, new_len, format, max_w, max_h, layout);
+        }
+    }
+    return g_real_CreateTextLayout(This, string, len, format, max_w, max_h, layout);
+}
+
+static HRESULT WINAPI hook_DWriteCreateFactory(
+    DWRITE_FACTORY_TYPE type, REFIID iid, IUnknown **factory)
+{
+    HRESULT hr = g_real_DWriteCreateFactory ? g_real_DWriteCreateFactory(type, iid, factory) : E_FAIL;
+    if (SUCCEEDED(hr) && factory && *factory && !g_real_CreateTextLayout) {
+        IDWriteFactory *f = (IDWriteFactory *)(*factory);
+        if (f->lpVtbl && f->lpVtbl->CreateTextLayout &&
+            f->lpVtbl->CreateTextLayout != hook_CreateTextLayout) {
+            DWORD oldp = 0;
+            void **slot = (void **)&f->lpVtbl->CreateTextLayout;
+            if (VirtualProtect(slot, sizeof(void *), PAGE_READWRITE, &oldp)) {
+                g_real_CreateTextLayout = f->lpVtbl->CreateTextLayout;
+                *slot = (void *)hook_CreateTextLayout;
+                VirtualProtect(slot, sizeof(void *), oldp, &oldp);
+            }
+        }
+    }
+    return hr;
+}
+
+static void hook_sider_dwrite(HMODULE sider)
+{
+    BYTE *base = (BYTE *)sider;
+    IMAGE_DOS_HEADER *dos = (IMAGE_DOS_HEADER *)base;
+    if (dos->e_magic != IMAGE_DOS_SIGNATURE) return;
+    IMAGE_NT_HEADERS *nt = (IMAGE_NT_HEADERS *)(base + dos->e_lfanew);
+    if (nt->Signature != IMAGE_NT_SIGNATURE) return;
+    DWORD rva = nt->OptionalHeader.DataDirectory[IMAGE_DIRECTORY_ENTRY_IMPORT].VirtualAddress;
+    if (!rva) return;
+    IMAGE_IMPORT_DESCRIPTOR *imp = (IMAGE_IMPORT_DESCRIPTOR *)(base + rva);
+    for (; imp->Name; imp++) {
+        const char *dll = (const char *)(base + imp->Name);
+        if (_stricmp(dll, "DWrite.dll") != 0) continue;
+        IMAGE_THUNK_DATA *orig = (IMAGE_THUNK_DATA *)(base + imp->OriginalFirstThunk);
+        IMAGE_THUNK_DATA *iat  = (IMAGE_THUNK_DATA *)(base + imp->FirstThunk);
+        for (; orig->u1.AddressOfData; orig++, iat++) {
+            if (IMAGE_SNAP_BY_ORDINAL(orig->u1.Ordinal)) continue;
+            IMAGE_IMPORT_BY_NAME *ibn = (IMAGE_IMPORT_BY_NAME *)(base + orig->u1.AddressOfData);
+            if (strcmp((const char *)ibn->Name, "DWriteCreateFactory") == 0) {
+                DWORD oldp = 0;
+                if (VirtualProtect(&iat->u1.Function, sizeof(void *), PAGE_READWRITE, &oldp)) {
+                    g_real_DWriteCreateFactory = (PFN_DWriteCreateFactory)(ULONG_PTR)iat->u1.Function;
+                    iat->u1.Function = (ULONG_PTR)hook_DWriteCreateFactory;
+                    VirtualProtect(&iat->u1.Function, sizeof(void *), oldp, &oldp);
+                }
+                return;
+            }
+        }
+    }
+}
+
+/* ---- Block Game XInput While Sider Overlay Is Open (14-byte inline hook) ---- */
+static volatile LONG      g_overlay_open        = 0;
+static PFN_XInputGetState g_real_XInputGetState = NULL;
+
+static DWORD WINAPI hook_XInputGetState(DWORD dwUserIndex, MY_XINPUT_STATE *pState)
+{
+    DWORD r = g_real_XInputGetState ? g_real_XInputGetState(dwUserIndex, pState) : ERROR_DEVICE_NOT_CONNECTED;
+    if (r == 0 && pState && InterlockedCompareExchange(&g_overlay_open, 0, 0) != 0) {
+        ZeroMemory(&pState->Gamepad, sizeof(pState->Gamepad));
+    }
+    return r;
+}
+
+static int install_xinput_inline_hook(HMODULE mod)
+{
+    if (!mod) return 0;
+    BYTE *fn = (BYTE *)GetProcAddress(mod, "XInputGetState");
+    if (!fn) return 0;
+    /* Match Wine's exact 14-byte hotpatch prologue (zero RIP-relative instructions):
+     * 48 8d a4 24 00 00 00 00  lea 0(%rsp), %rsp
+     * 56                       push %rsi
+     * 53                       push %rbx
+     * 48 83 ec 38              sub $0x38, %rsp */
+    static const BYTE sig[14] = {
+        0x48, 0x8d, 0xa4, 0x24, 0x00, 0x00, 0x00, 0x00,
+        0x56, 0x53, 0x48, 0x83, 0xec, 0x38
+    };
+    if (memcmp(fn, sig, 14) != 0) return 0;
+
+    BYTE *tramp = (BYTE *)VirtualAlloc(NULL, 64, MEM_COMMIT | MEM_RESERVE, PAGE_EXECUTE_READWRITE);
+    if (!tramp) return 0;
+
+    /* Trampoline: 14 copied prologue bytes + jmp [rip+0] back to fn+14 */
+    memcpy(tramp, fn, 14);
+    tramp[14] = 0xFF; tramp[15] = 0x25;
+    tramp[16] = 0x00; tramp[17] = 0x00; tramp[18] = 0x00; tramp[19] = 0x00;
+    ULONG_PTR ret_addr = (ULONG_PTR)(fn + 14);
+    memcpy(tramp + 20, &ret_addr, 8);
+    FlushInstructionCache(GetCurrentProcess(), tramp, 28);
+
+    if (!g_real_XInputGetState)
+        g_real_XInputGetState = (PFN_XInputGetState)(void *)tramp;
+
+    /* Overwrite fn[0..13] with jmp [rip+0] -> hook_XInputGetState */
+    DWORD oldp = 0;
+    if (VirtualProtect(fn, 14, PAGE_EXECUTE_READWRITE, &oldp)) {
+        BYTE jmp[14];
+        jmp[0] = 0xFF; jmp[1] = 0x25;
+        jmp[2] = 0x00; jmp[3] = 0x00; jmp[4] = 0x00; jmp[5] = 0x00;
+        ULONG_PTR dst = (ULONG_PTR)(void *)hook_XInputGetState;
+        memcpy(jmp + 6, &dst, 8);
+        memcpy(fn, jmp, 14);
+        FlushInstructionCache(GetCurrentProcess(), fn, 14);
+        VirtualProtect(fn, 14, oldp, &oldp);
+        return 1;
+    }
+    return 0;
+}
+
+static void hook_game_xinput(void)
+{
+    /* Hook xinput1_3 & xinput1_4 (used by FL_2027.exe), but leave xinput9_1_0.dll
+     * unhooked so sider.dll keeps its own native Gamepad support (e.g. camera.lua RS)! */
+    install_xinput_inline_hook(GetModuleHandleW(L"xinput1_3.dll"));
+    install_xinput_inline_hook(GetModuleHandleW(L"xinput1_4.dll"));
+}
 
 static BOOL CALLBACK find_own_window(HWND hwnd, LPARAM lparam)
 {
@@ -147,16 +363,20 @@ static void send_vkey(WORD vk)
 {
     INPUT in[2];
     WORD scan = (WORD)MapVirtualKeyW(vk, MAPVK_VK_TO_VSC);
+    DWORD ext = (vk == VK_PRIOR || vk == VK_NEXT || vk == VK_DELETE ||
+                 vk == VK_UP || vk == VK_DOWN || vk == VK_LEFT || vk == VK_RIGHT)
+                ? KEYEVENTF_EXTENDEDKEY : 0;
     ZeroMemory(in, sizeof(in));
     in[0].type = INPUT_KEYBOARD;
     in[0].ki.wVk = vk;
     in[0].ki.wScan = scan;
+    in[0].ki.dwFlags = ext;
     in[1].type = INPUT_KEYBOARD;
     in[1].ki.wVk = vk;
     in[1].ki.wScan = scan;
-    in[1].ki.dwFlags = KEYEVENTF_KEYUP;
+    in[1].ki.dwFlags = ext | KEYEVENTF_KEYUP;
     SendInput(1, &in[0], sizeof(INPUT));
-    Sleep(35);
+    Sleep(20);
     SendInput(1, &in[1], sizeof(INPUT));
 }
 
@@ -171,24 +391,42 @@ static DWORD WINAPI sider_loader_thread(LPVOID unused)
         Sleep(200);
     }
 
+    /* Install luxury Glassmorphism FPS + Online Ping HUD if SPFL_FPS_HUD=1 */
+    spfl_install_hud_hook();
+
+    /* Only load sider.dll if SPFL_LOAD_SIDER is not explicitly "0" */
+    {
+        char ls[16] = {0};
+        if (GetEnvironmentVariableA("SPFL_LOAD_SIDER", ls, sizeof(ls)) > 0 && ls[0] == '0')
+            return 0;
+    }
+
     HMODULE sider = LoadLibraryW(g_sider_path);
     if (!sider) return 0;
+    hook_sider_dwrite(sider);
+    hook_game_xinput();
 
     /* Poll DualSense via XInput to toggle & navigate Sider overlay without a keyboard. */
-    PFN_XInputGetState pXInputGetState = NULL;
+    PFN_XInputGetState pXInputGetState = g_real_XInputGetState;
     BOOL overlay_open = FALSE;
     WORD prev_btns = 0;
     BOOL prev_combo = FALSE;
     BOOL combo_used = FALSE;
     BOOL prev_l2 = FALSE, prev_r2 = FALSE;
+    BOOL prev_dl = FALSE, prev_dr = FALSE;
     BOOL prev_rs_u = FALSE, prev_rs_d = FALSE, prev_rs_l = FALSE, prev_rs_r = FALSE;
     DWORD l2_next_ms = 0, r2_next_ms = 0;
+    DWORD dl_next_ms = 0, dr_next_ms = 0;
 
     for (;;) {
         if (!pXInputGetState) {
-            HMODULE xmod = GetModuleHandleW(L"xinput1_3.dll");
-            if (!xmod) xmod = GetModuleHandleW(L"xinput1_4.dll");
-            if (xmod) pXInputGetState = (PFN_XInputGetState)GetProcAddress(xmod, "XInputGetState");
+            hook_game_xinput();
+            pXInputGetState = g_real_XInputGetState;
+            if (!pXInputGetState) {
+                HMODULE xmod = GetModuleHandleW(L"xinput1_3.dll");
+                if (!xmod) xmod = GetModuleHandleW(L"xinput1_4.dll");
+                if (xmod) pXInputGetState = (PFN_XInputGetState)GetProcAddress(xmod, "XInputGetState");
+            }
             if (!pXInputGetState) {
                 Sleep(500);
                 continue;
@@ -204,6 +442,8 @@ static DWORD WINAPI sider_loader_thread(LPVOID unused)
             BOOL combo = ((cur & (BTN_L3 | BTN_R3)) == (BTN_L3 | BTN_R3));
             BOOL l2 = (st.Gamepad.bLeftTrigger > 120);
             BOOL r2 = (st.Gamepad.bRightTrigger > 120);
+            BOOL dl = (cur & BTN_DPAD_LEFT) != 0;
+            BOOL dr = (cur & BTN_DPAD_RIGHT) != 0;
             BOOL rs_u = (st.Gamepad.sThumbRY >  20000);
             BOOL rs_d = (st.Gamepad.sThumbRY < -20000);
             BOOL rs_r = (st.Gamepad.sThumbRX >  20000);
@@ -212,40 +452,66 @@ static DWORD WINAPI sider_loader_thread(LPVOID unused)
 
             if (combo && !prev_combo) {
                 overlay_open = !overlay_open;
+                InterlockedExchange(&g_overlay_open, overlay_open ? 1 : 0);
+                if (!overlay_open) InterlockedExchange(&g_in_search_ui, 0);
                 combo_used = TRUE;
                 send_vkey(VK_SPACE);
             } else if (overlay_open && !combo) {
-                if (edge & BTN_RB)         send_vkey('1');
-                if (edge & BTN_LB)         send_vkey(VK_OEM_3);
-                if (edge & BTN_DPAD_RIGHT) send_vkey(VK_NEXT);
-                if (edge & BTN_DPAD_LEFT)  send_vkey(VK_PRIOR);
-                if (edge & BTN_DPAD_UP)    send_vkey(VK_UP);
-                if (edge & BTN_DPAD_DOWN)  send_vkey(VK_DOWN);
-                if (edge & BTN_Y)          send_vkey('9');
-                if (edge & BTN_X)          send_vkey('8');
-                if (edge & BTN_B)          send_vkey('0');
-                if (edge & BTN_A)          send_vkey('7');
-                if (edge & BTN_START)      send_vkey(VK_RETURN);
+                BOOL searching = (InterlockedCompareExchange(&g_in_search_ui, 0, 0) != 0);
 
-                /* Right Stick: 3 (Time), 4 (Weather), 5 (Effects), 6 (Home Kit / Season) */
-                if (rs_u && !prev_rs_u)    send_vkey('3');
-                if (rs_r && !prev_rs_r)    send_vkey('4');
-                if (rs_d && !prev_rs_d)    send_vkey('5');
-                if (rs_l && !prev_rs_l)    send_vkey('6');
-
-                /* L3 tap -> '2' (Kit Editor), R3 tap -> F3 (Search), only if L3+R3 wasn't used */
-                if (!combo_used && (rel & BTN_L3)) send_vkey('2');
-                if (!combo_used && (rel & BTN_R3)) send_vkey(VK_F3);
-
-                /* L2 / R2 -> '-' / '+' (VK_OEM_MINUS / VK_OEM_PLUS) with hold-to-repeat
-                 * for Sider camera.lua (Zoom, Height, Angle, etc.). */
-                if (r2 && (!prev_r2 || (LONG)(now - r2_next_ms) >= 0)) {
-                    send_vkey(VK_OEM_PLUS);
-                    r2_next_ms = now + (prev_r2 ? 100 : 280);
+                if (dr && (!prev_dr || (LONG)(now - dr_next_ms) >= 0)) {
+                    send_vkey(VK_NEXT);
+                    dr_next_ms = now + (prev_dr ? 110 : 280);
                 }
-                if (l2 && (!prev_l2 || (LONG)(now - l2_next_ms) >= 0)) {
-                    send_vkey(VK_OEM_MINUS);
-                    l2_next_ms = now + (prev_l2 ? 100 : 280);
+                if (dl && (!prev_dl || (LONG)(now - dl_next_ms) >= 0)) {
+                    send_vkey(VK_PRIOR);
+                    dl_next_ms = now + (prev_dl ? 110 : 280);
+                }
+
+                if (searching) {
+                    /* In Sider Search mode: block digit/symbol buttons so PS5 IME keyboard
+                     * navigation (X/O/Square/Triangle) never types 7/8/9/0 into the search box.
+                     * Press OPTIONS to confirm (Enter), or tap R3 to cancel (Escape). */
+                    if (edge & BTN_START) {
+                        send_vkey(VK_RETURN);
+                        InterlockedExchange(&g_in_search_ui, 0);
+                    }
+                    if (!combo_used && (rel & BTN_R3)) {
+                        send_vkey(VK_ESCAPE);
+                        InterlockedExchange(&g_in_search_ui, 0);
+                    }
+                } else {
+                    if (edge & BTN_RB)         send_vkey('1');
+                    if (edge & BTN_LB)         send_vkey(VK_OEM_3);
+                    if (edge & BTN_Y)          send_vkey('9');
+                    if (edge & BTN_X)          send_vkey('8');
+                    if (edge & BTN_B)          send_vkey('0');
+                    if (edge & BTN_A)          send_vkey('7');
+                    if (edge & BTN_DPAD_DOWN)  send_vkey(VK_DELETE);
+
+                    /* Right Stick: 3 (Time), 4 (Weather), 5 (Effects), 6 (Home Kit / Season) */
+                    if (rs_u && !prev_rs_u)    send_vkey('3');
+                    if (rs_r && !prev_rs_r)    send_vkey('4');
+                    if (rs_d && !prev_rs_d)    send_vkey('5');
+                    if (rs_l && !prev_rs_l)    send_vkey('6');
+
+                    /* L3 tap -> '2' (Kit Editor), R3 tap -> F3 (Search), only if L3+R3 wasn't used */
+                    if (!combo_used && (rel & BTN_L3)) send_vkey('2');
+                    if (!combo_used && (rel & BTN_R3)) {
+                        InterlockedExchange(&g_in_search_ui, 1);
+                        send_vkey(VK_F3);
+                    }
+
+                    /* L2 / R2 -> '-' / '+' (VK_OEM_MINUS / VK_OEM_PLUS) with hold-to-repeat
+                     * for Sider camera.lua (Zoom, Height, Angle, etc.). */
+                    if (r2 && (!prev_r2 || (LONG)(now - r2_next_ms) >= 0)) {
+                        send_vkey(VK_OEM_PLUS);
+                        r2_next_ms = now + (prev_r2 ? 100 : 280);
+                    }
+                    if (l2 && (!prev_l2 || (LONG)(now - l2_next_ms) >= 0)) {
+                        send_vkey(VK_OEM_MINUS);
+                        l2_next_ms = now + (prev_l2 ? 100 : 280);
+                    }
                 }
             }
 
@@ -255,12 +521,14 @@ static DWORD WINAPI sider_loader_thread(LPVOID unused)
             prev_combo = combo;
             prev_l2 = l2;
             prev_r2 = r2;
+            prev_dl = dl;
+            prev_dr = dr;
             prev_rs_u = rs_u;
             prev_rs_d = rs_d;
             prev_rs_l = rs_l;
             prev_rs_r = rs_r;
         }
-        Sleep(45);
+        Sleep(16);
     }
     return 0;
 }
@@ -281,7 +549,9 @@ static void schedule_sider_load(void)
     wmemcpy(g_sider_path, exe, dir_len);
     wcscpy(g_sider_path + dir_len, L"\\SiderAddons\\sider.dll");
 
-    if (GetFileAttributesW(g_sider_path) != INVALID_FILE_ATTRIBUTES) {
+    char hud_env[16] = {0};
+    BOOL want_hud = (GetEnvironmentVariableA("SPFL_FPS_HUD", hud_env, sizeof(hud_env)) > 0 && hud_env[0] == '1');
+    if (want_hud || GetFileAttributesW(g_sider_path) != INVALID_FILE_ATTRIBUTES) {
         HANDLE h = CreateThread(NULL, 0, sider_loader_thread, NULL, 0, NULL);
         if (h) CloseHandle(h);
     }

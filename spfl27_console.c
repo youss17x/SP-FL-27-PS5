@@ -29,6 +29,9 @@
 #include <sys/stat.h>
 #include <time.h>
 #include <unistd.h>
+#include <sys/socket.h>
+#include <netinet/in.h>
+#include <arpa/inet.h>
 
 int sceSystemServiceParamGetInt(int id, int *value);
 int sceSystemServiceLoadExec(const char *path, char *const argv[]);
@@ -70,11 +73,18 @@ typedef struct SpflConfig {
     int vsync;        /* 1 = Enable 1, 2 = Enable 2, 0 = OFF */
     int fps_hud;      /* 0 = OFF, 1 = ON (DXVK_HUD) */
     int af16;         /* 0 = Auto, 1 = 16x (dxvk.conf) */
-    int online_mode;  /* 0 = Fast Offline (4s boot), 1 = NOBK Online (dinput8=n,b) */
+    int online_mode;  /* 0 = Fast Offline (4s boot), 1 = NOBK Online, 2 = PESBUL Online */
+    int udp_port_idx; /* 0 = 5739 (Default), 1 = 10000, 2 = 12000, 3 = 15000, 4 = 20000, 5 = 35000 */
     int sider_on;     /* 1 = Built-in Sider + DualSense L3+R3, 0 = OFF */
-    int bgm_mode;     /* 0 = Playlist (All 3), 1 = Track 1, 2 = Track 2, 3 = Track 3, 4 = OFF */
+    int bgm_mode;     /* 0 = ON, 1 = OFF */
     int quick_launch; /* 0 = OFF, 1 = ON (Skip menu; hold L1 on boot to open) */
 } SpflConfig;
+
+static const uint32_t g_udp_ports[] = { 5739, 10000, 12000, 15000, 20000, 35000 };
+static const char *const g_udp_port_labels[] = {
+    "5739 (Default)", "10000", "12000", "15000", "20000", "35000"
+};
+#define SPFL_UDP_PORT_COUNT 6
 
 enum {
     TAB_DISPLAY = 0,
@@ -99,6 +109,7 @@ enum {
 
 enum {
     ONL_ROW_ONLINE = 0,
+    ONL_ROW_UDP_PORT,
     ONL_ROW_SIDER,
     ONL_ROW_OVERLAY,
     ONL_ROW_STADIUMS,
@@ -866,18 +877,15 @@ static void bgm_stop(void)
 /* ---- Settings persistence (/data/spfl27/settings.cfg + WECF settings.dat) ---- */
 static void bgm_apply_mode(const char *app, int mode)
 {
-    if (mode == 4) {
+    if (mode != 0) {
         bgm_stop();
         return;
     }
-    int want_single = (mode >= 1 && mode <= 3) ? (mode - 1) : -1;
-    atomic_store(&g_bgm_single_track, want_single);
+    atomic_store(&g_bgm_single_track, 0);
     if (!g_bgm_running) {
-        atomic_store(&g_bgm_cur_idx, want_single >= 0 ? want_single : 0);
+        atomic_store(&g_bgm_cur_idx, 0);
         atomic_store(&g_bgm_jump_to, -1);
         bgm_start(app);
-    } else if (want_single >= 0) {
-        atomic_store(&g_bgm_jump_to, want_single);
     }
 }
 
@@ -935,11 +943,16 @@ static void load_saved_config(const char *root, SpflConfig *cfg)
         if (strstr(s, "af16=0"))             cfg->af16 = 0;
         if (strstr(s, "online_mode=2"))      cfg->online_mode = 2;
         else if (strstr(s, "online_mode=1")) cfg->online_mode = 1;
+        const char *up = strstr(s, "udp_port=");
+        if (up) {
+            uint32_t port = (uint32_t)strtoul(up + 9, NULL, 10);
+            for (int i = 0; i < SPFL_UDP_PORT_COUNT; i++) {
+                if (g_udp_ports[i] == port) { cfg->udp_port_idx = i; break; }
+            }
+        }
         if (strstr(s, "sider_on=0"))         cfg->sider_on = 0;
-        if (strstr(s, "bgm_mode=4") || strstr(s, "bgm_mute=1")) cfg->bgm_mode = 4;
-        else if (strstr(s, "bgm_mode=3")) cfg->bgm_mode = 3;
-        else if (strstr(s, "bgm_mode=2")) cfg->bgm_mode = 2;
-        else if (strstr(s, "bgm_mode=1")) cfg->bgm_mode = 1;
+        if (strstr(s, "bgm_mode=4") || strstr(s, "bgm_mute=1")) cfg->bgm_mode = 1;
+        else cfg->bgm_mode = 0;
         if (strstr(s, "quick_launch=1"))     cfg->quick_launch = 1;
         free(buf);
     }
@@ -951,12 +964,14 @@ static void save_config_files(const char *root, const char *app, const SpflConfi
     const SpflRes *res = &g_resolutions[(cfg->res_idx >= 0 && cfg->res_idx < SPFL_RES_COUNT)
                                         ? cfg->res_idx : SPFL_RES_DEFAULT];
     char cfg_txt[512];
+    uint32_t udp_port = g_udp_ports[(cfg->udp_port_idx >= 0 && cfg->udp_port_idx < SPFL_UDP_PORT_COUNT)
+                                    ? cfg->udp_port_idx : 0];
     snprintf(cfg_txt, sizeof(cfg_txt),
-             "frame_generation=%d\nwidth=%u\nheight=%u\nfps_hud=%d\naf16=%d\nonline_mode=%d\nsider_on=%d\nbgm_mode=%d\nquick_launch=%d\n",
+             "frame_generation=%d\nwidth=%u\nheight=%u\nfps_hud=%d\naf16=%d\nonline_mode=%d\nudp_port=%u\nsider_on=%d\nbgm_mute=%d\nquick_launch=%d\n",
              cfg->framegen ? 1 : 0, res->w, res->h,
              cfg->fps_hud ? 1 : 0, cfg->af16 ? 1 : 0,
-             cfg->online_mode, cfg->sider_on ? 1 : 0,
-             cfg->bgm_mode, cfg->quick_launch ? 1 : 0);
+             cfg->online_mode, udp_port, cfg->sider_on ? 1 : 0,
+             cfg->bgm_mode ? 1 : 0, cfg->quick_launch ? 1 : 0);
     mkdirs(root);
     snprintf(cfg_path, sizeof(cfg_path), "%s/settings.cfg", root);
     (void)write_whole_file(cfg_path, cfg_txt, strlen(cfg_txt));
@@ -989,9 +1004,19 @@ static void save_config_files(const char *root, const char *app, const SpflConfi
         if (cfg->vsync == 0)      flags |= 0x0200u;
         else if (cfg->vsync == 2) flags |= 0x0800u;
         else                      flags |= 0x0400u;
+        /* Bit 4 (0x0010) is XInput (always ON); Bit 6 (0x0040) is Auto UDP:
+         * clear bit 6 when user picks a manual port (e.g. 10000). */
+        flags |= 0x0010u;
+        if (cfg->udp_port_idx != 0) flags &= ~0x0040u;
+        else                        flags |=  0x0040u;
         memcpy(dat + 8,  &flags,  4);
         memcpy(dat + 12, &res->w, 4);
         memcpy(dat + 16, &res->h, 4);
+        if (len >= 0x24) {
+            uint32_t udp_port2 = udp_port + 1;
+            memcpy(dat + 0x1c, &udp_port,  4);
+            memcpy(dat + 0x20, &udp_port2, 4);
+        }
         mkdirs(doc_dir);
         (void)write_whole_file(dst_dat, dat, len);
     }
@@ -1010,8 +1035,36 @@ void spfl27_apply_game_env(const char *root)
     setenv("WINE_PS5_SPEAKERS", "2", 1);
     setenv("WINE_PS5_CURSOR_IDLE_MS", "5000", 1);
     setenv("WINE_D3D_CONFIG", "renderer=vulkan", 1);
-    if (cfg.fps_hud) setenv("DXVK_HUD", "fps,frametimes", 1);
-    else             unsetenv("DXVK_HUD");
+    {
+        /* Detect real PS5 LAN IPv4 (zero packets sent) for Wine nsi.dll P2P online. */
+        int s = socket(AF_INET, SOCK_DGRAM, 0);
+        if (s >= 0) {
+            struct sockaddr_in dst, local;
+            memset(&dst, 0, sizeof(dst));
+            memset(&local, 0, sizeof(local));
+            dst.sin_family = AF_INET;
+            dst.sin_port = htons(53);
+            dst.sin_addr.s_addr = htonl(0x08080808u); /* 8.8.8.8 */
+            socklen_t sl = sizeof(local);
+            if (connect(s, (struct sockaddr *)&dst, sizeof(dst)) == 0 &&
+                getsockname(s, (struct sockaddr *)&local, &sl) == 0 &&
+                local.sin_addr.s_addr != 0) {
+                const uint8_t *b = (const uint8_t *)&local.sin_addr.s_addr;
+                char ip[32];
+                snprintf(ip, sizeof(ip), "%u.%u.%u.%u", b[0], b[1], b[2], b[3]);
+                setenv("WINE_PS5_LAN_IP", ip, 1);
+            }
+            close(s);
+        }
+    }
+    unsetenv("DXVK_HUD");
+    setenv("SPFL_FPS_HUD", cfg.fps_hud ? "1" : "0", 1);
+    {
+        char om_buf[8];
+        snprintf(om_buf, sizeof(om_buf), "%d", cfg.online_mode);
+        setenv("SPFL_ONLINE_MODE", om_buf, 1);
+    }
+    setenv("SPFL_LOAD_SIDER", (cfg.sider_on || cfg.online_mode == 2) ? "1" : "0", 1);
     snprintf(dxvk_path, sizeof(dxvk_path), "%s/dxvk.conf", root);
     if (cfg.af16 && file_exists(dxvk_path)) setenv("DXVK_CONFIG_FILE", dxvk_path, 1);
     else                                    unsetenv("DXVK_CONFIG_FILE");
@@ -1150,7 +1203,7 @@ static int prepare_for_play(const char *root, const char *app, const char *game_
             return -1;
         }
     }
-    if (cfg->sider_on || use_pesbul) install_sider_loader(app, prefix_dir);
+    if (cfg->sider_on || use_pesbul || cfg->fps_hud) install_sider_loader(app, prefix_dir);
     sider_sync_online_mode(game_dir, cfg->online_mode);
     spfl_sync_sys_ini(root, game_dir, use_pesbul);
     save_config_files(root, app, cfg);
@@ -1191,7 +1244,7 @@ static int prepare_for_play(const char *root, const char *app, const char *game_
              "[debug]\n"
              "env = WINE_D3D_CONFIG=renderer=vulkan\n",
              use_pesbul ? "FL_2027_Online.exe" : "FL_2027.exe",
-             (cfg->sider_on || use_pesbul) ? "n,b" : "b",
+             (cfg->sider_on || use_pesbul || cfg->fps_hud) ? "n,b" : "b",
              use_nobk ? "n,b" : "b",
              res->w, res->h);
     if (write_whole_file(prof_path, content, strlen(content)) != 0) {
@@ -1501,9 +1554,9 @@ static void render_settings(SpflCanvas *c, const SpflFont *font, int tab, int ro
             "Replays & Demo Frame Rate",
             "HDR Output",
             "VSync",
-            "FPS & Perf HUD (DXVK)",
+            "FPS & Ping HUD",
             "Anisotropic Filtering",
-            "Launcher Music",
+            "Music",
             "Quick Launch (Skip Menu)",
         };
         const char *vals[GFX_ROW_COUNT];
@@ -1515,10 +1568,7 @@ static void render_settings(SpflCanvas *c, const SpflFont *font, int tab, int ro
         vals[GFX_ROW_VSYNC]        = cfg->vsync == 0 ? "OFF" : (cfg->vsync == 2 ? "Enable 2" : "Enable 1");
         vals[GFX_ROW_HUD]          = cfg->fps_hud ? "ON" : "OFF";
         vals[GFX_ROW_AF16]         = cfg->af16 ? "16x (Crisp Pitch)" : "Auto";
-        static const char *const bgm_labels[5] = {
-            "Playlist (All 3)", "Track 1", "Track 2", "Track 3", "OFF (Muted)"
-        };
-        vals[GFX_ROW_BGM]          = bgm_labels[(cfg->bgm_mode >= 0 && cfg->bgm_mode < 5) ? cfg->bgm_mode : 0];
+        vals[GFX_ROW_BGM]          = cfg->bgm_mode ? "OFF" : "ON";
         vals[GFX_ROW_QUICK_LAUNCH] = cfg->quick_launch ? "ON (Hold L1: Menu)" : "OFF";
 
         float ry = py + 22.0f, rh = 58.0f, gap = 7.0f;
@@ -1541,6 +1591,7 @@ static void render_settings(SpflCanvas *c, const SpflFont *font, int tab, int ro
     } else if (tab == TAB_ONLINE_SIDER) {
         static const char *const names[ONL_ROW_COUNT] = {
             "Online Mode",
+            "Online UDP Port (P2P)",
             "Built-in Sider Loader",
             "Sider Overlay Menu",
             "Sider: Stadium Server",
@@ -1552,6 +1603,8 @@ static void render_settings(SpflCanvas *c, const SpflFont *font, int tab, int ro
         const char *vals[ONL_ROW_COUNT];
         vals[ONL_ROW_ONLINE]      = cfg->online_mode == 2 ? "PESBUL Online"
                                   : (cfg->online_mode == 1 ? "NOBK Online" : "OFF (Fast 4s Boot)");
+        vals[ONL_ROW_UDP_PORT]    = g_udp_port_labels[(cfg->udp_port_idx >= 0 && cfg->udp_port_idx < SPFL_UDP_PORT_COUNT)
+                                                      ? cfg->udp_port_idx : 0];
         vals[ONL_ROW_SIDER]       = cfg->sider_on ? "ON  (L3+R3 Menu)" : "OFF";
         vals[ONL_ROW_OVERLAY]     = sider->loaded ? (sider->overlay ? "ON" : "OFF") : "No sider.ini";
         vals[ONL_ROW_STADIUMS]    = sider->loaded ? (sider->stadiums ? "ON" : "OFF") : "No sider.ini";
@@ -1560,7 +1613,7 @@ static void render_settings(SpflCanvas *c, const SpflFont *font, int tab, int ro
         vals[ONL_ROW_CAMERA]      = sider->loaded ? (sider->camera ? "ON" : "OFF") : "No sider.ini";
         vals[ONL_ROW_WEATHER]     = sider->loaded ? (sider->weather_nets ? "ON" : "OFF") : "No sider.ini";
 
-        float ry = py + 24.0f, rh = 64.0f, gap = 9.0f;
+        float ry = py + 22.0f, rh = 58.0f, gap = 7.0f;
         for (int i = 0; i < ONL_ROW_COUNT; i++) {
             int sel = (i == row);
             float y = ry + (float)i * (rh + gap);
@@ -1673,7 +1726,7 @@ static void adjust_setting(SpflConfig *cfg, SpflSiderState *sider, int tab, int 
         case GFX_ROW_HUD:        cfg->fps_hud = !cfg->fps_hud; break;
         case GFX_ROW_AF16:       cfg->af16 = !cfg->af16; break;
         case GFX_ROW_BGM:
-            cfg->bgm_mode = (cfg->bgm_mode + dir + 5) % 5;
+            cfg->bgm_mode = !cfg->bgm_mode;
             bgm_apply_mode(app, cfg->bgm_mode);
             break;
         case GFX_ROW_QUICK_LAUNCH:
@@ -1684,6 +1737,7 @@ static void adjust_setting(SpflConfig *cfg, SpflSiderState *sider, int tab, int 
     } else if (tab == TAB_ONLINE_SIDER) {
         switch (row) {
         case ONL_ROW_ONLINE:      cfg->online_mode = (cfg->online_mode + dir + 3) % 3; break;
+        case ONL_ROW_UDP_PORT:    cfg->udp_port_idx = (cfg->udp_port_idx + dir + SPFL_UDP_PORT_COUNT) % SPFL_UDP_PORT_COUNT; break;
         case ONL_ROW_SIDER:       cfg->sider_on = !cfg->sider_on; break;
         case ONL_ROW_OVERLAY:     if (sider->loaded) { sider->overlay = !sider->overlay; sider_state_save(game_dir, sider); } break;
         case ONL_ROW_STADIUMS:    if (sider->loaded) { sider->stadiums = !sider->stadiums; sider_state_save(game_dir, sider); } break;

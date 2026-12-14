@@ -1023,7 +1023,7 @@ static void on_exit_report(void)
 /* The sandbox instance whose app0 holds the runtime, once /data is granted. */
 static void find_sandbox_app0(void)
 {
-    for (unsigned i = 0; i < 16; i++) {
+    for (unsigned i = 0; i < 256; i++) {
         char candidate[sizeof(sandbox_app0)], ntdll[sizeof(sandbox_app0) + 64];
         struct stat st;
 

@@ -8,6 +8,23 @@ It runs the PC version of the game on PS5 with [prospero-win](https://github.com
 
 **You need your own copy of the game. This project does not include it.** The repo and the release archive hold only code, build scripts, settings, and original artwork, plus open-source compatibility libraries built from source. Nothing in them comes from the game. SP FL 27 is not connected to SmokePatch, Konami, or Sony.
 
+## What's New in v1.1.1
+
+- **Full PESBUL Online & NOBK Online Support (PS5 Networking Root Fixes):**
+  - Fixed PS5 Wine networking (`nsi.dll` Ethernet interface routing + `ws2_32.dll` FreeBSD UDP `connect(port=0)` workaround) so **PESBUL Online** UPnP, STUN, and P2P gameplay packets work natively alongside **NOBK Online**!
+  - Added **Online UDP Port (P2P)** selector (`5739 (Default)`, `10000`, `12000`, `15000`, `20000`, `35000`) in **ONLINE & SIDER** settings for custom router Port Forwarding.
+  - **Auto Online Stadium Fix:** Automatically disables `common\stadiums.lua` during Online modes (preventing black pitches in online matches) and restores all 52 real stadiums automatically in Offline mode.
+- **Custom Luxury Glassmorphism FPS & Online Ping HUD:**
+  - Replaced the raw DXVK text & bottom-left frametime graph with a sleek top-left obsidian glass capsule rendering live **FPS** and real-time **Online Ping (`ms`)** with 4-bar signal strength indicator and color-coded quality dot (via lock-free `ws2_32.dll` shared-memory RTT tracking).
+  - Works seamlessly in both Sider ON and Sider OFF modes!
+- **Complete DualSense Sider Controls + XInput Isolation:**
+  - Full DualSense button mapping for Sider 7 with Arial-safe PS5 button hints (`[▲]`, `[●]`, `[■]`, `[×]`), full XInput isolation while Sider overlay is open (buttons won't leak into the game menu behind Sider), and clean `F3` Search IME typing.
+- **Ultra-Fast USB-to-SSD Copy (`Double-Buffer` + Smart Resume + Live Speed):**
+  - Upgraded **Copy Game to Internal SSD** to `2 × 4 MB` parallel double-buffering for large `.cpk` files, automatic **Smart Resume** (skips already-copied files `≥ 1 MB` if interrupted), and live `MB/s` speed + ETA display.
+- **Smaller Package Size (-73 MB) & Reliability Fixes:**
+  - Streamlined launcher music to a single clean track (**Music: ON / OFF**), saving ~73 MB from the release archive.
+  - Expanded PS5 sandbox `/app0` scan to 256 slots (`000`–`255`) for rock-solid relaunches without rebooting.
+
 ## What's New in v1.1.0
 
 - **Full Built-in Sider + DualSense Overlay Controls (No Keyboard Needed):**

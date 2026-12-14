@@ -8,6 +8,7 @@
 #include <dirent.h>
 #include <errno.h>
 #include <fcntl.h>
+#include <pthread.h>
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -64,52 +65,241 @@ static const char *spfl_ci_strstr(const char *hay, const char *needle)
     return NULL;
 }
 
+static uint64_t g_spfl_copy_start_ms = 0;
+static uint64_t g_spfl_copy_actual_bytes = 0;
+static int g_spfl_copy_skip_existing = 0;
+
+static uint64_t spfl_now_ms(void)
+{
+    struct timespec ts;
+    clock_gettime(CLOCK_MONOTONIC, &ts);
+    return (uint64_t)ts.tv_sec * 1000u + (uint64_t)(ts.tv_nsec / 1000000);
+}
+
+static void spfl_copy_begin_session(int skip_existing)
+{
+    g_spfl_copy_start_ms = spfl_now_ms();
+    g_spfl_copy_actual_bytes = 0;
+    g_spfl_copy_skip_existing = skip_existing;
+}
+
+static void spfl_copy_end_session(void)
+{
+    g_spfl_copy_skip_existing = 0;
+}
+
+static void spfl_copy_emit_progress(uint64_t *bytes_done, uint64_t bytes_total,
+                                    const char *title, SpflProgressFn cb,
+                                    void *ctx, uint64_t *last_ms)
+{
+    if (!cb || !last_ms) return;
+    uint64_t now = spfl_now_ms();
+    if (now - *last_ms < 200) return;
+    *last_ms = now;
+
+    float frac = (bytes_total > 0 && bytes_done)
+                     ? (float)((double)(*bytes_done) / (double)bytes_total)
+                     : 0.0f;
+    if (frac > 1.0f) frac = 1.0f;
+
+    double mb_s = 0.0;
+    if (g_spfl_copy_start_ms > 0 && now > g_spfl_copy_start_ms + 400 && g_spfl_copy_actual_bytes > 0) {
+        double secs = (double)(now - g_spfl_copy_start_ms) / 1000.0;
+        if (secs > 0.1) mb_s = ((double)g_spfl_copy_actual_bytes / (1024.0 * 1024.0)) / secs;
+    }
+
+    char detail[160];
+    if (bytes_total >= (100ULL << 20) && bytes_done) {
+        double done_gb = (double)(*bytes_done) / (1024.0 * 1024.0 * 1024.0);
+        double tot_gb = (double)bytes_total / (1024.0 * 1024.0 * 1024.0);
+        if (mb_s >= 0.5) {
+            uint64_t rem = (bytes_total > *bytes_done) ? (bytes_total - *bytes_done) : 0;
+            uint64_t eta = (uint64_t)(((double)rem / (1024.0 * 1024.0)) / mb_s);
+            if (eta >= 60) {
+                snprintf(detail, sizeof(detail), "%.2f / %.2f GB  •  %.1f MB/s  •  %llum %02llus left",
+                         done_gb, tot_gb, mb_s,
+                         (unsigned long long)(eta / 60), (unsigned long long)(eta % 60));
+            } else {
+                snprintf(detail, sizeof(detail), "%.2f / %.2f GB  •  %.1f MB/s  •  %llus left",
+                         done_gb, tot_gb, mb_s, (unsigned long long)eta);
+            }
+        } else {
+            snprintf(detail, sizeof(detail), "%.2f GB / %.2f GB", done_gb, tot_gb);
+        }
+    } else if (bytes_done) {
+        double done_mb = (double)(*bytes_done) / (1024.0 * 1024.0);
+        double tot_mb = (double)(bytes_total ? bytes_total : *bytes_done) / (1024.0 * 1024.0);
+        if (mb_s >= 0.5) {
+            snprintf(detail, sizeof(detail), "%.1f / %.1f MB  •  %.1f MB/s", done_mb, tot_mb, mb_s);
+        } else {
+            snprintf(detail, sizeof(detail), "%.1f MB / %.1f MB", done_mb, tot_mb);
+        }
+    } else {
+        snprintf(detail, sizeof(detail), "Copying...");
+    }
+    cb(title, detail, frac, ctx);
+}
+
+static int spfl_write_all(int fd, const uint8_t *buf, size_t len)
+{
+    size_t off = 0;
+    while (off < len) {
+        ssize_t w = write(fd, buf + off, len - off);
+        if (w < 0) {
+            if (errno == EINTR) continue;
+            return -1;
+        }
+        if (w == 0) return -1;
+        off += (size_t)w;
+    }
+    return 0;
+}
+
+typedef struct SpflDblBuf {
+    int out_fd;
+    uint8_t *buf[2];
+    size_t len[2];
+    int full[2];
+    int eof;
+    int err;
+    pthread_mutex_t mu;
+    pthread_cond_t cv;
+} SpflDblBuf;
+
+static void *spfl_writer_thread(void *arg)
+{
+    SpflDblBuf *db = (SpflDblBuf *)arg;
+    int slot = 0;
+    pthread_mutex_lock(&db->mu);
+    for (;;) {
+        while (!db->full[slot] && !db->eof && !db->err)
+            pthread_cond_wait(&db->cv, &db->mu);
+        if (!db->full[slot])
+            break;
+        size_t n = db->len[slot];
+        pthread_mutex_unlock(&db->mu);
+        int wrc = spfl_write_all(db->out_fd, db->buf[slot], n);
+        pthread_mutex_lock(&db->mu);
+        if (wrc != 0) {
+            db->err = -1;
+            db->full[slot] = 0;
+            pthread_cond_signal(&db->cv);
+            break;
+        }
+        db->full[slot] = 0;
+        pthread_cond_signal(&db->cv);
+        slot ^= 1;
+    }
+    pthread_mutex_unlock(&db->mu);
+    return NULL;
+}
+
 static int spfl_copy_file_chunked(const char *src, const char *dst, uint64_t *bytes_done,
                                   uint64_t bytes_total, const char *title,
                                   SpflProgressFn cb, void *ctx, uint64_t *last_ms)
 {
+    struct stat st_s;
+    int has_src_stat = (stat(src, &st_s) == 0);
+
+    /* Smart Resume: skip already-copied files >= 1 MB with exact matching size */
+    if (g_spfl_copy_skip_existing && has_src_stat && st_s.st_size >= (1024 * 1024)) {
+        struct stat st_d;
+        if (stat(dst, &st_d) == 0 && S_ISREG(st_d.st_mode) && st_d.st_size == st_s.st_size) {
+            if (bytes_done) *bytes_done += (uint64_t)st_s.st_size;
+            spfl_copy_emit_progress(bytes_done, bytes_total, title, cb, ctx, last_ms);
+            return 0;
+        }
+    }
+
     int in_fd = open(src, O_RDONLY);
     if (in_fd < 0) return -1;
     int out_fd = open(dst, O_WRONLY | O_CREAT | O_TRUNC, 0666);
     if (out_fd < 0) { close(in_fd); return -1; }
 
-    static uint8_t buf[262144];
+    enum { SPFL_FAST_BUF = 4 * 1024 * 1024, SPFL_DBL_THRESH = 8 * 1024 * 1024 };
+    static uint8_t *g_buf0 = NULL;
+    static uint8_t *g_buf1 = NULL;
+    static uint8_t g_fallback[262144];
+    if (!g_buf0) g_buf0 = (uint8_t *)malloc(SPFL_FAST_BUF);
+    if (!g_buf1) g_buf1 = (uint8_t *)malloc(SPFL_FAST_BUF);
+
     int rc = 0;
-    ssize_t r;
-    while ((r = read(in_fd, buf, sizeof(buf))) > 0) {
-        ssize_t off = 0;
-        while (off < r) {
-            ssize_t w = write(out_fd, buf + off, (size_t)(r - off));
-            if (w <= 0) { rc = -1; break; }
-            off += w;
-        }
-        if (rc) break;
-        if (bytes_done) *bytes_done += (uint64_t)r;
-        if (cb && last_ms) {
-            struct timespec ts;
-            clock_gettime(CLOCK_MONOTONIC, &ts);
-            uint64_t now = (uint64_t)ts.tv_sec * 1000u + (uint64_t)(ts.tv_nsec / 1000000);
-            if (now - *last_ms >= 200) {
-                *last_ms = now;
-                float frac = (bytes_total > 0 && bytes_done)
-                                 ? (float)((double)(*bytes_done) / (double)bytes_total)
-                                 : 0.0f;
-                if (frac > 1.0f) frac = 1.0f;
-                char detail[160];
-                if (bytes_total >= (100ULL << 20) && bytes_done) {
-                    snprintf(detail, sizeof(detail), "%.2f GB / %.2f GB",
-                             (double)(*bytes_done) / (1024.0 * 1024.0 * 1024.0),
-                             (double)bytes_total / (1024.0 * 1024.0 * 1024.0));
-                } else if (bytes_done) {
-                    snprintf(detail, sizeof(detail), "%.1f MB / %.1f MB",
-                             (double)(*bytes_done) / (1024.0 * 1024.0),
-                             (double)(bytes_total ? bytes_total : *bytes_done) / (1024.0 * 1024.0));
+    if (has_src_stat && st_s.st_size >= SPFL_DBL_THRESH && g_buf0 && g_buf1) {
+        /* Large file (>= 8 MB): 2x4 MB double-buffered parallel read/write */
+        SpflDblBuf db;
+        memset(&db, 0, sizeof(db));
+        db.out_fd = out_fd;
+        db.buf[0] = g_buf0;
+        db.buf[1] = g_buf1;
+        pthread_mutex_init(&db.mu, NULL);
+        pthread_cond_init(&db.cv, NULL);
+
+        pthread_t wt;
+        int has_wt = (pthread_create(&wt, NULL, spfl_writer_thread, &db) == 0);
+        if (has_wt) {
+            int slot = 0;
+            for (;;) {
+                pthread_mutex_lock(&db.mu);
+                while (db.full[slot] && !db.err)
+                    pthread_cond_wait(&db.cv, &db.mu);
+                int werr = db.err;
+                pthread_mutex_unlock(&db.mu);
+                if (werr) { rc = -1; break; }
+
+                ssize_t r;
+                do {
+                    r = read(in_fd, db.buf[slot], SPFL_FAST_BUF);
+                } while (r < 0 && errno == EINTR);
+
+                pthread_mutex_lock(&db.mu);
+                if (r > 0) {
+                    db.len[slot] = (size_t)r;
+                    db.full[slot] = 1;
+                    pthread_cond_signal(&db.cv);
+                    pthread_mutex_unlock(&db.mu);
+
+                    if (bytes_done) *bytes_done += (uint64_t)r;
+                    g_spfl_copy_actual_bytes += (uint64_t)r;
+                    spfl_copy_emit_progress(bytes_done, bytes_total, title, cb, ctx, last_ms);
+                    slot ^= 1;
                 } else {
-                    snprintf(detail, sizeof(detail), "Copying...");
+                    if (r < 0) { db.err = -1; rc = -1; }
+                    db.eof = 1;
+                    pthread_cond_signal(&db.cv);
+                    pthread_mutex_unlock(&db.mu);
+                    break;
                 }
-                cb(title, detail, frac, ctx);
             }
+            pthread_mutex_lock(&db.mu);
+            db.eof = 1;
+            pthread_cond_signal(&db.cv);
+            pthread_mutex_unlock(&db.mu);
+            pthread_join(wt, NULL);
+            if (db.err) rc = -1;
+            pthread_cond_destroy(&db.cv);
+            pthread_mutex_destroy(&db.mu);
+            close(out_fd);
+            close(in_fd);
+            return rc;
         }
+        pthread_cond_destroy(&db.cv);
+        pthread_mutex_destroy(&db.mu);
+    }
+
+    /* Small/medium file (< 8 MB) or thread fallback: single 4 MB (or 256 KB) buffer */
+    uint8_t *buf = g_buf0 ? g_buf0 : g_fallback;
+    size_t buf_sz = g_buf0 ? (size_t)SPFL_FAST_BUF : sizeof(g_fallback);
+    ssize_t r;
+    while ((r = read(in_fd, buf, buf_sz)) != 0) {
+        if (r < 0) {
+            if (errno == EINTR) continue;
+            rc = -1;
+            break;
+        }
+        if (spfl_write_all(out_fd, buf, (size_t)r) != 0) { rc = -1; break; }
+        if (bytes_done) *bytes_done += (uint64_t)r;
+        g_spfl_copy_actual_bytes += (uint64_t)r;
+        spfl_copy_emit_progress(bytes_done, bytes_total, title, cb, ctx, last_ms);
     }
     close(out_fd);
     close(in_fd);
@@ -337,6 +527,19 @@ static void sider_sync_online_mode(const char *game_dir, int online_mode)
             if (nobk_on && *trim == ';') {
                 memmove(trim, trim + 1, strlen(trim));
             } else if (!nobk_on && *trim != ';' && *trim != 0) {
+                size_t rem = strlen(trim);
+                if ((size_t)(trim - line) + rem + 2 < sizeof(line)) {
+                    memmove(trim + 1, trim, rem + 1);
+                    *trim = ';';
+                }
+            }
+        } else if (spfl_ci_strstr(trim, "common\\stadiums.lua")) {
+            /* Stadium Server causes a black pitch in Online matches when opponent stadium ID mismatches;
+             * auto-disable in Online modes (NOBK / PESBUL) and auto-restore in Offline mode. */
+            int want_stadiums = (online_mode == 0);
+            if (want_stadiums && *trim == ';') {
+                memmove(trim, trim + 1, strlen(trim));
+            } else if (!want_stadiums && *trim != ';' && *trim != 0) {
                 size_t rem = strlen(trim);
                 if ((size_t)(trim - line) + rem + 2 < sizeof(line)) {
                     memmove(trim + 1, trim, rem + 1);
@@ -700,7 +903,10 @@ static int tool_copy_to_ssd(const char *root, char *game_dir, size_t game_dir_sz
     }
     uint64_t done = 0, last_ms = 0;
     int copied = 0;
-    if (spfl_copy_tree(src, dst, &done, total_bytes, "Copying Game to Internal SSD...", cb, ctx, &last_ms, &copied) != 0) {
+    spfl_copy_begin_session(1);
+    int crc = spfl_copy_tree(src, dst, &done, total_bytes, "Copying Game to Internal SSD...", cb, ctx, &last_ms, &copied);
+    spfl_copy_end_session();
+    if (crc != 0) {
         snprintf(msg, msg_sz, "Copy failed (check free space on /data)");
         return -1;
     }
