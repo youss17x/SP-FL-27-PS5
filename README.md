@@ -4,6 +4,8 @@
 
 **SP FL 27** lets you play the PC version of *SP Football Life 2027* on a jailbroken PlayStation 5, using your own copy of the game. It gets its own native tile on the PS5 Home screen, called **SP FL 27** (title ID `PPSA27027`), complete with 4K Home screen artwork (`pic0.dds` / `pic1.dds`), Home screen music (`snd0.at9`), a live animated PS5 interface & Splash Screen, built-in Sider, DualSense controls, and full Online support (**NOBK Online** & **PESBUL Online**).
 
+> 📖 **New here or getting an error?** Read the **[Complete Setup & FAQ Guide (GUIDE.md)](GUIDE.md)**!
+
 It runs the PC version of the game on PS5 with [prospero-win](https://github.com/mpereiraesaa/prospero-win) (Wine + DXVK + RADV) inside its own isolated data folder (`/data/spfl27`).
 
 **You need your own copy of the game. This project does not include it.** The repo and the release archive hold only code, build scripts, settings, and original artwork, plus open-source compatibility libraries built from source. Nothing in them comes from the game. SP FL 27 is not connected to SmokePatch, Konami, or Sony.
