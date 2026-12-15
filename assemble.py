@@ -56,12 +56,12 @@ def write_param_json(dst: Path) -> None:
     param["conceptId"] = "27027"
     param["titleId"] = "PPSA27027"
     param["contentId"] = "UP0000-PPSA27027_00-SPFOOTBALLLIFE27"
-    param["contentVersion"] = "01.000.001"
-    param["masterVersion"] = "01.01"
+    param["contentVersion"] = "01.002.000"
+    param["masterVersion"] = "01.20"
     param["localizedParameters"] = {
         "defaultLanguage": "en-US",
         "en-US": {
-            "titleName": "SP FL 27",
+            "titleName": "FL 27 & PES 21",
         },
     }
     dst.write_text(json.dumps(param, indent=2) + "\n")

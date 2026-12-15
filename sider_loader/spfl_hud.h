@@ -23,7 +23,24 @@ typedef struct {
     volatile ULONGLONG last_ts;
 } spfl_net_stats_t;
 
-#define HUD_TEX_W 320
+typedef struct {
+    uint32_t magic;
+    volatile uint32_t enabled;
+    volatile uint32_t peer_ipv4_be;
+    volatile uint64_t peer_last_ms;
+    volatile uint32_t tx_speaking;
+    volatile uint32_t rx_speaking;
+    volatile uint32_t rx_packets;
+    volatile uint32_t tx_packets;
+    volatile uint32_t mic_level_pct;
+    volatile uint32_t mic_muted;
+    volatile uint32_t peer_voice_on;
+    volatile uint32_t peer_muted;
+    volatile uint32_t voice_mode;
+    volatile uint32_t room_active;
+} spfl_hud_voice_shm_t;
+
+#define HUD_TEX_W 416
 #define HUD_TEX_H 52
 
 typedef HRESULT (WINAPI *PFN_D3DCompile)(
@@ -44,9 +61,13 @@ typedef HRESULT (WINAPI *PFN_Present1)(IDXGISwapChain *This, UINT SyncInterval, 
 
 static PFN_Present g_orig_present = NULL;
 static PFN_Present1 g_orig_present1 = NULL;
-static volatile LONG g_hud_enabled = 0;
+static volatile LONG g_hud_enabled = 0; /* 0=OFF, 1=FPS+Ping, 2=Ping Only, 3=FPS Only */
 static volatile LONG g_hud_online_mode = 0;
+static volatile LONG g_hud_voice_enabled = 0;
 static spfl_net_stats_t *g_hud_net_stats = NULL;
+static spfl_hud_voice_shm_t *g_hud_voice_shm = NULL;
+static volatile LONG g_hud_voice_shm_tried = 0;
+static int g_hud_last_drawn_voice = -1;
 
 /* D3D11 overlay resources */
 static ID3D11Device *g_hud_dev = NULL;
@@ -196,11 +217,108 @@ static float hud_sd_rounded_box(float px, float py, float cx, float cy, float hx
     return sqrtf(ax * ax + ay * ay) + (m < 0.0f ? m : 0.0f) - rad;
 }
 
-static void hud_render_texture(int fps, int ping_ms, int show_ping)
+static void hud_draw_mic_icon(int cx, int cy, int my_state)
+{
+    /* Local player mic: 1=Ready(slate), 2=Talking(emerald+waves), 3=Muted(red+slash) */
+    uint8_t r = 148, g = 163, b = 184, a = 210;
+    if (my_state == 2)      { r = 34;  g = 229; b = 139; a = 255; }
+    else if (my_state == 3) { r = 244; g = 63;  b = 94;  a = 235; }
+
+    if (my_state == 2)
+        hud_draw_glow_dot((float)cx, (float)cy, 3.0f, r, g, b);
+
+    /* Mic capsule (6x10 rounded) */
+    for (int dy = -6; dy <= 2; dy++) {
+        int hw = (dy == -6 || dy == 2) ? 2 : 3;
+        for (int dx = -hw; dx <= hw; dx++)
+            hud_blend_px(cx + dx, cy + dy, r, g, b, a);
+    }
+    /* U-cradle arc */
+    for (int dx = -5; dx <= 5; dx++) {
+        if (dx == -5 || dx == 5) {
+            for (int dy = -1; dy <= 3; dy++) hud_blend_px(cx + dx, cy + dy, r, g, b, a);
+        }
+    }
+    for (int dx = -4; dx <= 4; dx++) hud_blend_px(cx + dx, cy + 4, r, g, b, a);
+    /* Stem & base */
+    for (int dy = 5; dy <= 7; dy++) hud_blend_px(cx, cy + dy, r, g, b, a);
+    for (int dx = -3; dx <= 3; dx++) hud_blend_px(cx + dx, cy + 8, r, g, b, a);
+
+    if (my_state == 3) {
+        /* Bold diagonal mute slash with dark shadow cutout */
+        for (int d = -7; d <= 7; d++) {
+            hud_blend_px(cx + d - 1, cy + d + 1, 12, 16, 26, 225);
+            hud_blend_px(cx + d + 1, cy + d - 1, 12, 16, 26, 225);
+            hud_blend_px(cx + d,     cy + d,     255, 92, 114, 255);
+            hud_blend_px(cx + d + 1, cy + d,     255, 92, 114, 220);
+        }
+    } else if (my_state == 2) {
+        /* Emerald sound waves when you are speaking */
+        for (int dy = -3; dy <= 1; dy++) hud_blend_px(cx + 8, cy + dy, r, g, b, 235);
+        for (int dy = -5; dy <= 3; dy++) hud_blend_px(cx + 11, cy + dy, r, g, b, 185);
+    }
+}
+
+static void hud_draw_opp_speaker_icon(int cx, int cy, int opp_state)
+{
+    /* Remote opponent speaker: 1=Ready(slate), 2=Talking(cyan+waves), 3=Muted(red+slash) */
+    uint8_t r = 148, g = 163, b = 184, a = 210;
+    if (opp_state == 2)      { r = 56;  g = 189; b = 248; a = 255; }
+    else if (opp_state == 3) { r = 244; g = 63;  b = 94;  a = 235; }
+
+    if (opp_state == 2)
+        hud_draw_glow_dot((float)cx, (float)cy, 3.0f, r, g, b);
+
+    /* Speaker box (left) */
+    for (int dy = -3; dy <= 3; dy++) {
+        for (int dx = -6; dx <= -3; dx++)
+            hud_blend_px(cx + dx, cy + dy, r, g, b, a);
+    }
+    /* Speaker cone (expanding right) */
+    for (int dx = -2; dx <= 2; dx++) {
+        int h = 3 + (dx + 2);
+        for (int dy = -h; dy <= h; dy++)
+            hud_blend_px(cx + dx, cy + dy, r, g, b, a);
+    }
+
+    if (opp_state == 3) {
+        /* Bold diagonal mute slash across opponent speaker */
+        for (int d = -7; d <= 7; d++) {
+            hud_blend_px(cx + d - 1, cy + d + 1, 12, 16, 26, 225);
+            hud_blend_px(cx + d + 1, cy + d - 1, 12, 16, 26, 225);
+            hud_blend_px(cx + d,     cy + d,     255, 92, 114, 255);
+            hud_blend_px(cx + d + 1, cy + d,     255, 92, 114, 220);
+        }
+    } else if (opp_state == 2) {
+        /* Glowing cyan sound waves when opponent is speaking */
+        for (int dy = -3; dy <= 3; dy++) hud_blend_px(cx + 6, cy + dy, r, g, b, 240);
+        for (int dy = -5; dy <= 5; dy++) hud_blend_px(cx + 9, cy + dy, r, g, b, 195);
+    } else {
+        /* Subtle single wave arc when opponent voice is ready */
+        for (int dy = -2; dy <= 2; dy++) hud_blend_px(cx + 6, cy + dy, r, g, b, 130);
+    }
+}
+
+static void hud_render_texture(int fps, int ping_ms, int show_ping, int voice_state)
 {
     memset(g_hud_pixels, 0, sizeof(g_hud_pixels));
 
-    int pw = show_ping ? 286 : 146;
+    int hud_mode  = (int)g_hud_enabled;
+    int want_fps  = (hud_mode == 1 || hud_mode == 3);
+    int want_ping = (hud_mode == 1 || hud_mode == 2) && show_ping;
+    int my_state  = voice_state & 0xF;
+    int opp_state = (voice_state >> 4) & 0xF;
+    int want_voice = (my_state > 0 && hud_mode != 3 && show_ping);
+
+    int pw = 0;
+    if (want_fps)   pw += 144;
+    if (want_ping)  pw += 142;
+    if (want_voice) pw += (opp_state > 0 ? 108 : 58);
+    if (pw == 0) {
+        g_hud_pill_w = 0;
+        return;
+    }
+    if (pw < 146 && want_fps && !want_ping && !want_voice) pw = 146;
     int ph = 42;
     g_hud_pill_w = pw;
 
@@ -259,25 +377,33 @@ static void hud_render_texture(int fps, int ping_ms, int show_ping)
         }
     }
 
+    int cur_x = (int)pad_x;
+    int has_prev = 0;
+
     /* 2. FPS status dot + value + label */
-    uint8_t fr = 34, fg = 229, fb = 139; /* Emerald >= 55 */
-    if (fps < 40)      { fr = 248; fg = 113; fb = 113; } /* Coral */
-    else if (fps < 55) { fr = 251; fg = 191; fb = 36;  } /* Gold */
+    if (want_fps) {
+        uint8_t fr = 34, fg = 229, fb = 139; /* Emerald >= 55 */
+        if (fps < 40)      { fr = 248; fg = 113; fb = 113; } /* Coral */
+        else if (fps < 55) { fr = 251; fg = 191; fb = 36;  } /* Gold */
 
-    hud_draw_glow_dot(pad_x + 20.0f, cy, 4.3f, fr, fg, fb);
+        hud_draw_glow_dot((float)cur_x + 20.0f, cy, 4.3f, fr, fg, fb);
 
-    char fps_num[16];
-    snprintf(fps_num, sizeof(fps_num), "%d", fps);
-    int fx = (int)pad_x + 34;
-    hud_draw_str(fx, (int)pad_y + 12, fps_num, 3, 248, 250, 252, 255, 1);
-    int num_w = (int)strlen(fps_num) * 19;
-    hud_draw_str(fx + num_w + 5, (int)pad_y + 17, "FPS", 2, 148, 163, 184, 235, 0);
+        char fps_num[16];
+        snprintf(fps_num, sizeof(fps_num), "%d", fps);
+        int fx = cur_x + 34;
+        hud_draw_str(fx, (int)pad_y + 12, fps_num, 3, 248, 250, 252, 255, 1);
+        int num_w = (int)strlen(fps_num) * 19;
+        hud_draw_str(fx + num_w + 5, (int)pad_y + 17, "FPS", 2, 148, 163, 184, 235, 0);
+        cur_x += 144;
+        has_prev = 1;
+    }
 
-    /* 3. Online PING section (divider + 4-bar signal + value + ms) */
-    if (show_ping) {
-        int div_x = (int)pad_x + 144;
-        for (int dy = (int)pad_y + 10; dy < (int)pad_y + ph - 10; dy++) {
-            hud_blend_px(div_x, dy, 255, 255, 255, 52);
+    /* 3. Online PING section (optional divider + 4-bar signal + value + ms) */
+    if (want_ping) {
+        if (has_prev) {
+            for (int dy = (int)pad_y + 10; dy < (int)pad_y + ph - 10; dy++) {
+                hud_blend_px(cur_x, dy, 255, 255, 255, 52);
+            }
         }
 
         uint8_t pr = 34, pg = 229, pb = 139;
@@ -292,16 +418,35 @@ static void hud_render_texture(int fps, int ping_ms, int show_ping)
             pr = 251; pg = 191; pb = 36; bars = 3;
         }
 
-        hud_draw_signal_bars(div_x + 13, (int)pad_y + 30, bars, pr, pg, pb);
+        hud_draw_signal_bars(cur_x + 13, (int)pad_y + 30, bars, pr, pg, pb);
 
         char ping_num[16];
         if (ping_ms >= 0) snprintf(ping_num, sizeof(ping_num), "%d", ping_ms);
         else              snprintf(ping_num, sizeof(ping_num), "--");
 
-        int px_txt = div_x + 40;
+        int px_txt = cur_x + 40;
         hud_draw_str(px_txt, (int)pad_y + 12, ping_num, 3, pr, pg, pb, 255, 1);
         int pw_num = (int)strlen(ping_num) * 19;
         hud_draw_str(px_txt + pw_num + 4, (int)pad_y + 17, "ms", 2, 148, 163, 184, 235, 0);
+        cur_x += 142;
+        has_prev = 1;
+    }
+
+    /* 4. P2P Voice Chat indicators: YOU (mic) + OPPONENT (speaker when connected) */
+    if (want_voice) {
+        if (has_prev) {
+            for (int dy = (int)pad_y + 10; dy < (int)pad_y + ph - 10; dy++) {
+                hud_blend_px(cur_x, dy, 255, 255, 255, 52);
+            }
+        }
+        hud_draw_mic_icon(cur_x + 24, (int)cy, my_state);
+        if (opp_state > 0) {
+            int odiv_x = cur_x + 52;
+            for (int dy = (int)pad_y + 13; dy < (int)pad_y + ph - 13; dy++) {
+                hud_blend_px(odiv_x, dy, 255, 255, 255, 36);
+            }
+            hud_draw_opp_speaker_icon(odiv_x + 24, (int)cy, opp_state);
+        }
     }
 }
 
@@ -410,6 +555,33 @@ static int hud_init_d3d(ID3D11Device *dev)
     return 1;
 }
 
+static spfl_hud_voice_shm_t *hud_ensure_voice_shm(void)
+{
+    if (!g_hud_voice_shm && !InterlockedCompareExchange(&g_hud_voice_shm_tried, 1, 0)) {
+        HANDLE vf = CreateFileA("C:\\spfl_voice_shm.bin", GENERIC_READ | GENERIC_WRITE,
+                                FILE_SHARE_READ | FILE_SHARE_WRITE, NULL, OPEN_EXISTING,
+                                FILE_ATTRIBUTE_NORMAL, NULL);
+        if (vf != INVALID_HANDLE_VALUE) {
+            HANDLE vm = CreateFileMappingA(vf, NULL, PAGE_READWRITE, 0, sizeof(spfl_hud_voice_shm_t), NULL);
+            if (vm) {
+                spfl_hud_voice_shm_t *vp = (spfl_hud_voice_shm_t *)MapViewOfFile(vm, FILE_MAP_READ | FILE_MAP_WRITE, 0, 0, sizeof(spfl_hud_voice_shm_t));
+                if (vp && vp->magic == 0x37325653u) g_hud_voice_shm = vp;
+                CloseHandle(vm);
+            }
+            CloseHandle(vf);
+        }
+    }
+    return g_hud_voice_shm;
+}
+
+static void spfl_hud_toggle_voice_room(void)
+{
+    spfl_hud_voice_shm_t *vp = hud_ensure_voice_shm();
+    if (vp && vp->enabled) {
+        vp->room_active = vp->room_active ? 0u : 1u;
+    }
+}
+
 static void hud_draw_overlay(IDXGISwapChain *sc)
 {
     ULONGLONG now = GetTickCount64();
@@ -447,9 +619,28 @@ static void hud_draw_overlay(IDXGISwapChain *sc)
     }
 
     /* Update RGBA texture only when values change (max 4 Hz) */
-    if ((now - g_hud_last_redraw) >= 250 &&
-        (g_fps_display != g_hud_last_drawn_fps || ping_ms != g_hud_last_drawn_ping || show_ping != g_hud_last_show_ping)) {
-        hud_render_texture(g_fps_display, ping_ms, show_ping);
+    /* Read P2P Voice Chat shared memory */
+    int voice_state = 0;
+    if (g_hud_voice_enabled) {
+        spfl_hud_voice_shm_t *vp = hud_ensure_voice_shm();
+        if (vp && vp->enabled) {
+            int room_on  = vp->room_active   ? 1 : 0;
+            int tx       = vp->tx_speaking   ? 1 : 0;
+            int rx       = vp->rx_speaking   ? 1 : 0;
+            int muted    = vp->mic_muted     ? 1 : 0;
+            int peer_on  = vp->peer_voice_on ? 1 : 0;
+            int peer_mut = vp->peer_muted    ? 1 : 0;
+            int my_s  = (!room_on || muted) ? 3 : (tx ? 2 : 1);
+            int opp_s = 0;
+            if (room_on && (peer_on || rx)) opp_s = rx ? 2 : (peer_mut ? 3 : 1);
+            voice_state = my_s | (opp_s << 4);
+        }
+    }
+
+    if ((now - g_hud_last_redraw) >= 120 &&
+        (g_fps_display != g_hud_last_drawn_fps || ping_ms != g_hud_last_drawn_ping ||
+         show_ping != g_hud_last_show_ping || voice_state != g_hud_last_drawn_voice)) {
+        hud_render_texture(g_fps_display, ping_ms, show_ping, voice_state);
         D3D11_MAPPED_SUBRESOURCE map;
         if (SUCCEEDED(ID3D11DeviceContext_Map(ctx, (ID3D11Resource *)g_hud_tex, 0, D3D11_MAP_WRITE_DISCARD, 0, &map))) {
             for (int y = 0; y < HUD_TEX_H; y++)
@@ -459,6 +650,7 @@ static void hud_draw_overlay(IDXGISwapChain *sc)
         g_hud_last_drawn_fps = g_fps_display;
         g_hud_last_drawn_ping = ping_ms;
         g_hud_last_show_ping = show_ping;
+        g_hud_last_drawn_voice = voice_state;
         g_hud_last_redraw = now;
     }
 
@@ -574,13 +766,16 @@ static HRESULT WINAPI hook_dxgi_present1(IDXGISwapChain *This, UINT SyncInterval
 static void spfl_install_hud_hook(void)
 {
     char env[16] = {0};
-    if (GetEnvironmentVariableA("SPFL_FPS_HUD", env, sizeof(env)) == 0 || env[0] != '1')
+    if (GetEnvironmentVariableA("SPFL_FPS_HUD", env, sizeof(env)) == 0 || env[0] < '1' || env[0] > '3')
         return;
-    g_hud_enabled = 1;
+    g_hud_enabled = (LONG)(env[0] - '0');
 
     char om[16] = {0};
     if (GetEnvironmentVariableA("SPFL_ONLINE_MODE", om, sizeof(om)) > 0)
         g_hud_online_mode = atoi(om);
+    char vc[16] = {0};
+    if (GetEnvironmentVariableA("SPFL_VOICE_CHAT", vc, sizeof(vc)) > 0 && (vc[0] == '1' || vc[0] == '2'))
+        g_hud_voice_enabled = 1;
 
     HMODULE d3d11 = LoadLibraryA("d3d11.dll");
     if (!d3d11) return;

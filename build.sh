@@ -20,7 +20,7 @@ mkdir -p "$OUT_BUILD" "$OUT_APP/sce_sys" "$OUT_APP/sce_module"
 
 CC=(env PS5_PAYLOAD_SDK="$SDK" sh "$FOUNDATION/tooling/prospero-clang18")
 COMMON=(
-    -DPW_BUILD_ID=\"spfl27-ps5-1.1.1\"
+    -DPW_BUILD_ID=\"spfl27-ps5-1.2.0\"
     -O2 -Wall -Wextra -Werror -ffunction-sections -fdata-sections
     -I"$PW/include" -I"$PW/src" -I"$PW/native" -I"$PW/native/ps5log" -I"$HERE"
     -DPW_WINE64_SCRIPT=0 -DPW_WINE64_SECONDS=0 -DPW_WINE64_SCRIPT_CYCLES=0 -DPW_WINE64_WAIT_WATCHDOG=0

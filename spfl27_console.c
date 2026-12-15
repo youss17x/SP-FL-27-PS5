@@ -64,17 +64,25 @@ static const SpflRes g_resolutions[] = {
 };
 enum { SPFL_RES_COUNT = 3, SPFL_RES_DEFAULT = 0 };
 
+enum {
+    GAME_FL27  = 0,
+    GAME_PES21 = 1,
+    GAME_COUNT = 2
+};
+
 typedef struct SpflConfig {
+    int active_game;  /* 0 = SP Football Life 2027, 1 = eFootball PES 2021 */
     int res_idx;
     int framegen;
     int fps_ingame;
     int fps_replay;
     int hdr;
     int vsync;        /* 1 = Enable 1, 2 = Enable 2, 0 = OFF */
-    int fps_hud;      /* 0 = OFF, 1 = ON (DXVK_HUD) */
+    int fps_hud;      /* 0 = OFF, 1 = FPS + Ping, 2 = Ping Only, 3 = FPS Only */
     int af16;         /* 0 = Auto, 1 = 16x (dxvk.conf) */
     int online_mode;  /* 0 = Fast Offline (4s boot), 1 = NOBK Online, 2 = PESBUL Online */
     int udp_port_idx; /* 0 = 5739 (Default), 1 = 10000, 2 = 12000, 3 = 15000, 4 = 20000, 5 = 35000 */
+    int voice_chat;   /* 0 = OFF, 1 = All Online Matches, 2 = Friendly Rooms Only */
     int sider_on;     /* 1 = Built-in Sider + DualSense L3+R3, 0 = OFF */
     int bgm_mode;     /* 0 = ON, 1 = OFF */
     int quick_launch; /* 0 = OFF, 1 = ON (Skip menu; hold L1 on boot to open) */
@@ -110,6 +118,7 @@ enum {
 enum {
     ONL_ROW_ONLINE = 0,
     ONL_ROW_UDP_PORT,
+    ONL_ROW_VOICE,
     ONL_ROW_SIDER,
     ONL_ROW_OVERLAY,
     ONL_ROW_STADIUMS,
@@ -126,6 +135,7 @@ enum {
     TOOL_ROW_PATCHES,
     TOOL_ROW_GAMEPLAY,
     TOOL_ROW_COPY_SSD,
+    TOOL_ROW_VOICE_TEST,
     TOOL_ROW_COUNT
 };
 
@@ -135,6 +145,7 @@ enum {
 typedef struct SpflCanvas {
     uint32_t *px;
     int w, h, stride;
+    int alpha_mode; /* 0 = opaque BGRX8, 1 = premultiplied BGRA8 overlay */
 } SpflCanvas;
 
 typedef struct SpflFont {
@@ -150,20 +161,22 @@ static int g_video_status = PW_ERR_STATE;
 static int g_pad_status = PW_ERR_STATE;
 static int g_lightbar_mode = -1;
 static uint32_t *g_bg_pixels;
+static uint32_t *g_bg_pes21_pixels;
 
 typedef struct SpflPadLightBar { uint8_t r, g, b, pad; } SpflPadLightBar;
 extern int scePadSetLightBar(int32_t handle, const SpflPadLightBar *param);
 
-static void spfl_update_lightbar(int in_settings, int online_mode)
+static void spfl_update_lightbar(int in_settings, int online_mode, int active_game)
 {
-    int mode = in_settings ? 3 : online_mode;
+    int mode = in_settings ? 3 : (online_mode > 0 ? online_mode : (active_game == GAME_PES21 ? 4 : 0));
     if (mode == g_lightbar_mode) return;
     if (g_pad_status != PW_OK || !g_pad.opened || g_pad.pad_handle < 0) return;
     SpflPadLightBar col;
     if (mode == 3)      col = (SpflPadLightBar){ 245, 195,  50, 0 }; /* Gold: Settings */
     else if (mode == 2) col = (SpflPadLightBar){ 175,  70, 255, 0 }; /* Purple: PESBUL Online */
     else if (mode == 1) col = (SpflPadLightBar){  20, 155, 255, 0 }; /* Cyan/Blue: NOBK Online */
-    else                col = (SpflPadLightBar){  18, 220, 120, 0 }; /* Emerald: Offline */
+    else if (mode == 4) col = (SpflPadLightBar){ 235, 145,  30, 0 }; /* Royal Gold-Amber: PES 2021 */
+    else                col = (SpflPadLightBar){  18, 220, 120, 0 }; /* Emerald: FL 27 */
     (void)scePadSetLightBar(g_pad.pad_handle, &col);
     g_lightbar_mode = mode;
 }
@@ -231,6 +244,7 @@ static int write_whole_file(const char *path, const void *data, size_t len)
 }
 
 #include "spfl27_tools.h"
+#include "spfl_voice_ps5.h"
 
 /* ---- 2D Software Canvas (BGRX8 = 0xAARRGGBB little-endian) ---- */
 static inline uint32_t rgba(int r, int g, int b, int a)
@@ -239,17 +253,61 @@ static inline uint32_t rgba(int r, int g, int b, int a)
            ((uint32_t)(g & 255) << 8)  |  (uint32_t)(b & 255);
 }
 
-static inline uint32_t blend_px(uint32_t dst, uint32_t src, int alpha)
+static inline uint32_t blend_px_mode(uint32_t dst, uint32_t src, int alpha, int alpha_mode)
 {
     if (alpha <= 0) return dst;
     if (alpha >= 255) return src | 0xff000000u;
     int inv = 255 - alpha;
-    int dr = (int)((dst >> 16) & 255), dg = (int)((dst >> 8) & 255), db = (int)(dst & 255);
     int sr = (int)((src >> 16) & 255), sg = (int)((src >> 8) & 255), sb = (int)(src & 255);
-    int r = (sr * alpha + dr * inv) / 255;
-    int g = (sg * alpha + dg * inv) / 255;
-    int b = (sb * alpha + db * inv) / 255;
-    return 0xff000000u | ((uint32_t)r << 16) | ((uint32_t)g << 8) | (uint32_t)b;
+    int dr = (int)((dst >> 16) & 255), dg = (int)((dst >> 8) & 255), db = (int)(dst & 255);
+    if (!alpha_mode) {
+        int r = (sr * alpha + dr * inv) / 255;
+        int g = (sg * alpha + dg * inv) / 255;
+        int b = (sb * alpha + db * inv) / 255;
+        return 0xff000000u | ((uint32_t)r << 16) | ((uint32_t)g << 8) | (uint32_t)b;
+    }
+    /* Premultiplied Porter-Duff source-over accumulation for cached UI overlay */
+    int da = (int)((dst >> 24) & 255);
+    int oa = alpha + (da * inv) / 255;
+    int r  = (sr * alpha + dr * inv) / 255;
+    int g  = (sg * alpha + dg * inv) / 255;
+    int b  = (sb * alpha + db * inv) / 255;
+    if (oa > 255) oa = 255;
+    if (r > 255) r = 255;
+    if (g > 255) g = 255;
+    if (b > 255) b = 255;
+    return ((uint32_t)oa << 24) | ((uint32_t)r << 16) | ((uint32_t)g << 8) | (uint32_t)b;
+}
+
+static inline uint32_t blend_px(uint32_t dst, uint32_t src, int alpha)
+{
+    return blend_px_mode(dst, src, alpha, 0);
+}
+
+static void composite_overlay(uint32_t *dst, const uint32_t *ov, int y0, int y1)
+{
+    for (int y = y0; y < y1; y++) {
+        uint32_t *drow = dst + (size_t)y * 1920u;
+        const uint32_t *orow = ov + (size_t)y * 1920u;
+        for (int x = 0; x < 1920; x++) {
+            uint32_t s = orow[x];
+            if (!s) continue;
+            uint32_t a = s >> 24;
+            if (a >= 255u) {
+                drow[x] = s;
+            } else {
+                uint32_t inv = 255u - a;
+                uint32_t d = drow[x];
+                uint32_t r = ((s >> 16) & 255u) + ((((d >> 16) & 255u) * inv) >> 8);
+                uint32_t g = ((s >> 8)  & 255u) + ((((d >> 8)  & 255u) * inv) >> 8);
+                uint32_t b = (s & 255u)         + (((d & 255u)         * inv) >> 8);
+                if (r > 255u) r = 255u;
+                if (g > 255u) g = 255u;
+                if (b > 255u) b = 255u;
+                drow[x] = 0xff000000u | (r << 16) | (g << 8) | b;
+            }
+        }
+    }
 }
 
 static inline uint32_t mix_col(uint32_t a, uint32_t b, int t)
@@ -282,10 +340,10 @@ static void draw_round_rect(SpflCanvas *c, float x, float y, float w, float h, f
         for (int px = x0; px < x1; px++) {
             float d = sd_round_box((float)px + 0.5f - cx, (float)py + 0.5f - cy, hx, hy, r);
             if (d <= -0.5f) {
-                row[px] = blend_px(row[px], col, a_base);
+                row[px] = blend_px_mode(row[px], col, a_base, c->alpha_mode);
             } else if (d < 0.5f) {
                 int a = (int)((0.5f - d) * (float)a_base);
-                row[px] = blend_px(row[px], col, a);
+                row[px] = blend_px_mode(row[px], col, a, c->alpha_mode);
             }
         }
     }
@@ -311,7 +369,7 @@ static void draw_round_frame(SpflCanvas *c, float x, float y, float w, float h, 
                 uint32_t col = (col_a == col_b) ? col_a : mix_col(col_a, col_b, t);
                 int a_base = (int)((col >> 24) & 255);
                 int a = d <= -0.5f ? a_base : (int)((0.5f - d) * (float)a_base);
-                row[px] = blend_px(row[px], col, a);
+                row[px] = blend_px_mode(row[px], col, a, c->alpha_mode);
             }
         }
     }
@@ -334,7 +392,7 @@ static void draw_shadow(SpflCanvas *c, float x, float y, float w, float h, float
             if (d > 0.0f && d < spread) {
                 float k = 1.0f - (d / spread);
                 int a = (int)(k * k * (float)a_max);
-                row[px] = blend_px(row[px], col, a);
+                row[px] = blend_px_mode(row[px], col, a, c->alpha_mode);
             }
         }
     }
@@ -353,8 +411,8 @@ static void draw_circle(SpflCanvas *c, float cx, float cy, float r, uint32_t col
         for (int px = x0; px < x1; px++) {
             float dx = (float)px + 0.5f - cx;
             float d = sqrtf(dx * dx + dy * dy) - r;
-            if (d <= -0.5f) row[px] = blend_px(row[px], col, a_base);
-            else if (d < 0.5f) row[px] = blend_px(row[px], col, (int)((0.5f - d) * (float)a_base));
+            if (d <= -0.5f) row[px] = blend_px_mode(row[px], col, a_base, c->alpha_mode);
+            else if (d < 0.5f) row[px] = blend_px_mode(row[px], col, (int)((0.5f - d) * (float)a_base), c->alpha_mode);
         }
     }
 }
@@ -374,8 +432,8 @@ static void draw_ring(SpflCanvas *c, float cx, float cy, float r, float thick, u
         for (int px = x0; px < x1; px++) {
             float dx = (float)px + 0.5f - cx;
             float d = fabsf(sqrtf(dx * dx + dy * dy) - r) - half;
-            if (d <= -0.5f) row[px] = blend_px(row[px], col, a_base);
-            else if (d < 0.5f) row[px] = blend_px(row[px], col, (int)((0.5f - d) * (float)a_base));
+            if (d <= -0.5f) row[px] = blend_px_mode(row[px], col, a_base, c->alpha_mode);
+            else if (d < 0.5f) row[px] = blend_px_mode(row[px], col, (int)((0.5f - d) * (float)a_base), c->alpha_mode);
         }
     }
 }
@@ -403,8 +461,8 @@ static void draw_line(SpflCanvas *c, float x1, float y1, float x2, float y2, flo
             if (t < 0.0f) t = 0.0f; else if (t > 1.0f) t = 1.0f;
             float dx = wx - t * vx, dy = wy - t * vy;
             float d = sqrtf(dx * dx + dy * dy) - half;
-            if (d <= -0.5f) row[px] = blend_px(row[px], col, a_base);
-            else if (d < 0.5f) row[px] = blend_px(row[px], col, (int)((0.5f - d) * (float)a_base));
+            if (d <= -0.5f) row[px] = blend_px_mode(row[px], col, a_base, c->alpha_mode);
+            else if (d < 0.5f) row[px] = blend_px_mode(row[px], col, (int)((0.5f - d) * (float)a_base), c->alpha_mode);
         }
     }
 }
@@ -488,7 +546,7 @@ static void draw_text_pass(SpflCanvas *c, const SpflFont *f, float px_height, fl
                         /* Slight gamma lift for crisp anti-aliased bright text on dark glass */
                         int boosted = cov + ((cov * (255 - cov)) >> 9);
                         if (boosted > 255) boosted = 255;
-                        row[px] = blend_px(row[px], col, (boosted * a_base) / 255);
+                        row[px] = blend_px_mode(row[px], col, (boosted * a_base) / 255, c->alpha_mode);
                     }
                 }
             }
@@ -510,11 +568,12 @@ static void draw_text(SpflCanvas *c, const SpflFont *f, float px_height, int x, 
     draw_text_pass(c, f, px_height, xpos, baseline_y, col, text);
 }
 
-/* ---- Pure-C Animated Splash Screen (960x540 raw BGRX8, 30 FPS, zero malloc) ---- */
+/* ---- Pure-C Animated Per-Game Splash Screen (960x540 raw BGRX8, 30 FPS, zero malloc) ---- */
 enum { SPFL_SPLASH_W = 960, SPFL_SPLASH_H = 540 };
 static uint32_t g_splash_base[SPFL_SPLASH_W * SPFL_SPLASH_H];
 static uint32_t g_splash_work[SPFL_SPLASH_W * SPFL_SPLASH_H];
 static int g_splash_ready;
+static int g_splash_is_pes21;
 
 static inline uint32_t add_glow_px(uint32_t dst, int ar, int ag, int ab)
 {
@@ -577,11 +636,26 @@ const uint32_t *spfl27_splash_next(const char *app, uint32_t step)
     const size_t bytes = sizeof(g_splash_base);
     if (!g_splash_ready) {
         g_splash_ready = 1;
+        g_splash_is_pes21 = 0;
+        {
+            size_t clen = 0;
+            uint8_t *cbuf = read_whole_file("/data/spfl27/active_game.txt", 64, &clen);
+            if (!cbuf) cbuf = read_whole_file("/data/spfl27/settings.cfg", 4096, &clen);
+            if (cbuf) {
+                if (cbuf[0] == '1' || strstr((const char *)cbuf, "active_game=1")) g_splash_is_pes21 = 1;
+                free(cbuf);
+            }
+        }
         int loaded = 0;
         if (app && app[0]) {
             char p[SPFL_PATH];
-            snprintf(p, sizeof(p), "%s/sce_sys/splash.bin", app);
+            snprintf(p, sizeof(p), "%s/sce_sys/%s", app,
+                     g_splash_is_pes21 ? "splash_pes21.bin" : "splash.bin");
             int fd = open(p, O_RDONLY);
+            if (fd < 0 && g_splash_is_pes21) {
+                snprintf(p, sizeof(p), "%s/sce_sys/splash.bin", app);
+                fd = open(p, O_RDONLY);
+            }
             if (fd >= 0) {
                 size_t got = 0;
                 while (got < bytes) {
@@ -594,9 +668,11 @@ const uint32_t *spfl27_splash_next(const char *app, uint32_t step)
             }
         }
         if (!loaded) {
+            uint32_t top = g_splash_is_pes21 ? rgba(22, 10, 20, 255) : rgba(9, 20, 30, 255);
+            uint32_t bot = g_splash_is_pes21 ? rgba(14, 18, 38, 255) : rgba(11, 38, 28, 255);
             for (int y = 0; y < SPFL_SPLASH_H; y++) {
                 int t = (y * 255) / SPFL_SPLASH_H;
-                uint32_t col = mix_col(rgba(9, 20, 30, 255), rgba(11, 38, 28, 255), t);
+                uint32_t col = mix_col(top, bot, t);
                 uint32_t *row = g_splash_base + (size_t)y * SPFL_SPLASH_W;
                 for (int x = 0; x < SPFL_SPLASH_W; x++) row[x] = col;
             }
@@ -607,27 +683,43 @@ const uint32_t *spfl27_splash_next(const char *app, uint32_t step)
     float t = (float)step * 0.033f;
     float breathe = 0.55f + 0.45f * sinf(t * 2.6f);
 
-    /* 1. Crisp Animated Neon Seams on the Football (cx=360, cy=355, r=88) */
-    const float bcx = 360.0f, bcy = 355.0f, br = 88.0f, br2 = br * br;
-    for (int y = 265; y <= 445; y++) {
-        float dy = (float)y - bcy;
-        uint32_t *row = g_splash_work + (size_t)y * SPFL_SPLASH_W;
-        for (int x = 270; x <= 450; x++) {
-            float dx = (float)x - bcx;
-            float d2 = dx * dx + dy * dy;
-            if (d2 > br2) continue;
-            uint32_t px = row[x];
-            int r = (int)((px >> 16) & 255), g = (int)((px >> 8) & 255), b = (int)(px & 255);
-            if (g > 140 && b > 125 && (g - r) > 22) {
-                float ang = atan2f(dy, dx);
-                float wave = 0.5f + 0.5f * sinf(ang * 2.5f - t * 4.2f);
-                float boost = (0.35f + 0.65f * wave) * breathe;
-                row[x] = add_glow_px(px, (int)(22.0f * boost), (int)(125.0f * boost), (int)(115.0f * boost));
+    /* 1. Metallic Gleam + Star Glint across the 3-tier title (x=190..770, y=135..295) */
+    float sweep = fmodf(t * 0.48f, 1.25f);
+    if (sweep < 1.0f) {
+        float sx = 175.0f + sweep * 610.0f;
+        for (int y = 135; y <= 295; y++) {
+            uint32_t *row = g_splash_work + (size_t)y * SPFL_SPLASH_W;
+            float diag = sx + ((float)y - 215.0f) * 0.58f;
+            int x0 = (int)(diag - 68.0f), x1 = (int)(diag + 68.0f);
+            if (x0 < 185) x0 = 185;
+            if (x1 > 775) x1 = 775;
+            for (int x = x0; x <= x1; x++) {
+                uint32_t px = row[x];
+                int r = (int)((px >> 16) & 255), g = (int)((px >> 8) & 255), b = (int)(px & 255);
+                int hit = g_splash_is_pes21 ? (r > 135 && g > 85) : (r > 110 && g > 135 && b > 135);
+                if (hit) {
+                    float d = fabsf((float)x - diag) / 68.0f;
+                    float aura = (1.0f - d); aura = aura * aura;
+                    float core = d < 0.28f ? (1.0f - d / 0.28f) : 0.0f;
+                    core = core * core;
+                    int ar = g_splash_is_pes21 ? (int)(120.0f * aura + 155.0f * core) : (int)(75.0f * aura + 150.0f * core);
+                    int ag = g_splash_is_pes21 ? (int)(92.0f  * aura + 135.0f * core) : (int)(135.0f * aura + 158.0f * core);
+                    int ab = g_splash_is_pes21 ? (int)(40.0f  * aura + 85.0f  * core) : (int)(145.0f * aura + 158.0f * core);
+                    row[x] = add_glow_px(px, ar, ag, ab);
+                }
             }
+        }
+        if (sx > 210.0f && sx < 750.0f) {
+            float sp = sinf(sweep * 3.14159f);
+            splash_add_star(g_splash_work, sx, 175.0f + 16.0f * sinf(sweep * 9.0f), 16.0f,
+                            g_splash_is_pes21 ? 255 : 185,
+                            g_splash_is_pes21 ? 225 : 250,
+                            g_splash_is_pes21 ? 140 : 255,
+                            0.85f * sp);
         }
     }
 
-    /* 2. Flowing Twin Neon Energy Trails along the grass around the ball */
+    /* 2. Flowing Twin Energy Trails along the pitch */
     for (int s = 0; s < 2; s++) {
         float phase = fmodf(t * (s == 0 ? 0.36f : 0.29f) + (float)s * 0.52f, 1.0f);
         float head_x = 55.0f + phase * 850.0f;
@@ -641,74 +733,30 @@ const uint32_t *spfl27_splash_next(const char *app, uint32_t step)
                 : (394.0f - 30.0f * sinf(nx * 2.9f - 0.8f) + 12.0f * sinf(nx * 5.0f + t * 1.4f));
             float fade = (1.0f - tr) * (1.0f - tr);
             float rad = 3.5f + 7.5f * (1.0f - tr);
-            splash_add_orb(g_splash_work, x, y, rad,
-                           s == 0 ? 40 : 65, s == 0 ? 245 : 220, s == 0 ? 210 : 255,
-                           0.32f * fade);
-        }
-    }
-
-    /* 3. Dazzling Metallic Gleam + Star Glints across "SP FOOTBALL LIFE 2027" (x=192..796, y=95..173) */
-    float sweep = fmodf(t * 0.48f, 1.25f);
-    if (sweep < 1.0f) {
-        float sx = 165.0f + sweep * 665.0f;
-        for (int y = 92; y <= 175; y++) {
-            uint32_t *row = g_splash_work + (size_t)y * SPFL_SPLASH_W;
-            float diag = sx + ((float)y - 134.0f) * 0.60f;
-            int x0 = (int)(diag - 72.0f), x1 = (int)(diag + 72.0f);
-            if (x0 < 188) x0 = 188;
-            if (x1 > 800) x1 = 800;
-            for (int x = x0; x <= x1; x++) {
-                uint32_t px = row[x];
-                int r = (int)((px >> 16) & 255), g = (int)((px >> 8) & 255), b = (int)(px & 255);
-                if (r > 130 && g > 145 && b > 150) {
-                    float d = fabsf((float)x - diag) / 72.0f;
-                    float aura = (1.0f - d); aura = aura * aura;
-                    float core = d < 0.28f ? (1.0f - d / 0.28f) : 0.0f;
-                    core = core * core;
-                    int ar = (int)(80.0f * aura + 155.0f * core);
-                    int ag = (int)(140.0f * aura + 160.0f * core);
-                    int ab = (int)(150.0f * aura + 160.0f * core);
-                    row[x] = add_glow_px(px, ar, ag, ab);
-                }
-            }
-        }
-        if (sx > 205.0f && sx < 785.0f) {
-            float sp = sinf(sweep * 3.14159f);
-            splash_add_star(g_splash_work, sx, 108.0f + 14.0f * sinf(sweep * 9.0f),
-                            16.0f, 185, 250, 255, 0.85f * sp);
-        }
-    }
-    /* Breathing cyan energy flare right under the title */
-    splash_add_orb(g_splash_work, 480.0f, 178.0f, 26.0f + 10.0f * breathe, 55, 240, 235, 0.36f * breathe);
-    splash_add_star(g_splash_work, 480.0f, 178.0f, 18.0f + 8.0f * breathe, 145, 250, 255, 0.45f * breathe);
-
-    /* 4. Animated Shimmer Sweep + Pulse on Bottom Signature ("PS5 PORT BY YOUSS17X • FOOTBALL WITHOUT LIMITS") */
-    float sig_sweep = fmodf(t * 0.42f + 0.5f, 1.3f);
-    float sig_x = 160.0f + sig_sweep * 640.0f;
-    for (int y = 496; y <= 524; y++) {
-        uint32_t *row = g_splash_work + (size_t)y * SPFL_SPLASH_W;
-        for (int x = 180; x <= 780; x++) {
-            uint32_t px = row[x];
-            int g = (int)((px >> 8) & 255), b = (int)(px & 255);
-            if (g > 90 || b > 90) {
-                float glow = 0.22f * breathe;
-                if (sig_sweep < 1.0f) {
-                    float d = fabsf((float)x - sig_x) / 64.0f;
-                    if (d < 1.0f) glow += (1.0f - d) * (1.0f - d) * 1.0f;
-                }
-                row[x] = add_glow_px(px, (int)(65.0f * glow), (int)(145.0f * glow), (int)(135.0f * glow));
+            if (g_splash_is_pes21) {
+                splash_add_orb(g_splash_work, x, y, rad,
+                               s == 0 ? 250 : 235, s == 0 ? 185 : 55, s == 0 ? 55 : 95,
+                               0.32f * fade);
+            } else {
+                splash_add_orb(g_splash_work, x, y, rad,
+                               s == 0 ? 40 : 65, s == 0 ? 245 : 220, s == 0 ? 210 : 255,
+                               0.32f * fade);
             }
         }
     }
 
-    /* 5. Gentle Rising Stadium Light Motes */
+    /* 3. Gentle Rising Stadium Light Motes */
     for (int m = 0; m < 16; m++) {
         float seed = (float)m * 1.6180339f;
         float life = fmodf(t * (0.14f + 0.01f * (float)(m % 5)) + seed, 1.0f);
         float mx = 80.0f + fmodf(seed * 317.0f, 800.0f) + sinf(t * 1.4f + seed * 6.0f) * 12.0f;
         float my = 465.0f - life * 220.0f;
-        float alpha = sinf(life * 3.14159f) * 0.50f;
-        splash_add_orb(g_splash_work, mx, my, 4.0f, 75, 245, 220, alpha);
+        float alpha = sinf(life * 3.14159f) * 0.50f * (0.75f + 0.25f * breathe);
+        splash_add_orb(g_splash_work, mx, my, 4.0f,
+                       g_splash_is_pes21 ? 255 : 75,
+                       g_splash_is_pes21 ? 200 : 245,
+                       g_splash_is_pes21 ? 85  : 220,
+                       alpha);
     }
 
     return g_splash_work;
@@ -905,17 +953,55 @@ static void default_config(SpflConfig *cfg)
     cfg->bgm_mode = 0;
 }
 
-static void load_saved_config(const char *root, SpflConfig *cfg)
+static int load_active_game(const char *root)
+{
+    char path[SPFL_PATH];
+    size_t len = 0;
+    snprintf(path, sizeof(path), "%s/active_game.txt", root);
+    uint8_t *buf = read_whole_file(path, 64, &len);
+    if (buf) {
+        int g = (buf[0] == '1') ? GAME_PES21 : GAME_FL27;
+        free(buf);
+        return g;
+    }
+    snprintf(path, sizeof(path), "%s/settings.cfg", root);
+    buf = read_whole_file(path, 4096, &len);
+    if (buf) {
+        int g = strstr((const char *)buf, "active_game=1") ? GAME_PES21 : GAME_FL27;
+        free(buf);
+        return g;
+    }
+    return GAME_FL27;
+}
+
+static void save_active_game(const char *root, int game)
+{
+    char path[SPFL_PATH];
+    const char *txt = (game == GAME_PES21) ? "1\n" : "0\n";
+    mkdirs(root);
+    snprintf(path, sizeof(path), "%s/active_game.txt", root);
+    (void)write_whole_file(path, txt, strlen(txt));
+}
+
+static void load_saved_config(const char *root, int game, SpflConfig *cfg)
 {
     char path[SPFL_PATH];
     size_t len = 0;
     uint8_t *buf;
+    int is_pes21 = (game == GAME_PES21);
 
     default_config(cfg);
+    cfg->active_game = is_pes21 ? GAME_PES21 : GAME_FL27;
 
-    snprintf(path, sizeof(path),
-             "%s/prefixes/" SPFL_PREFIX_ID "/drive_c/users/prospero/Documents/SPGAME/Football Life/settings.dat",
-             root);
+    if (is_pes21) {
+        snprintf(path, sizeof(path),
+                 "%s/prefixes/" SPFL_PREFIX_ID "/drive_c/users/prospero/Documents/KONAMI/eFootball PES 2021 SEASON UPDATE/settings.dat",
+                 root);
+    } else {
+        snprintf(path, sizeof(path),
+                 "%s/prefixes/" SPFL_PREFIX_ID "/drive_c/users/prospero/Documents/SPGAME/Football Life/settings.dat",
+                 root);
+    }
     buf = read_whole_file(path, 65536, &len);
     if (buf && len >= 20) {
         uint32_t flags = 0, w = 0, h = 0;
@@ -934,15 +1020,17 @@ static void load_saved_config(const char *root, SpflConfig *cfg)
     }
     free(buf);
 
-    snprintf(path, sizeof(path), "%s/settings.cfg", root);
+    snprintf(path, sizeof(path), "%s/%s", root, is_pes21 ? "settings_pes21.cfg" : "settings.cfg");
     buf = read_whole_file(path, 4096, &len);
     if (buf) {
         const char *s = (const char *)buf;
         if (strstr(s, "frame_generation=1")) cfg->framegen = 1;
-        if (strstr(s, "fps_hud=1"))          cfg->fps_hud = 1;
+        if (strstr(s, "fps_hud=3"))          cfg->fps_hud = 3;
+        else if (strstr(s, "fps_hud=2"))     cfg->fps_hud = 2;
+        else if (strstr(s, "fps_hud=1"))     cfg->fps_hud = 1;
         if (strstr(s, "af16=0"))             cfg->af16 = 0;
         if (strstr(s, "online_mode=2"))      cfg->online_mode = 2;
-        else if (strstr(s, "online_mode=1")) cfg->online_mode = 1;
+        else if (!is_pes21 && strstr(s, "online_mode=1")) cfg->online_mode = 1;
         const char *up = strstr(s, "udp_port=");
         if (up) {
             uint32_t port = (uint32_t)strtoul(up + 9, NULL, 10);
@@ -950,6 +1038,9 @@ static void load_saved_config(const char *root, SpflConfig *cfg)
                 if (g_udp_ports[i] == port) { cfg->udp_port_idx = i; break; }
             }
         }
+        cfg->voice_chat = 1;
+        if (strstr(s, "voice_chat=0"))       cfg->voice_chat = 0;
+        else if (strstr(s, "voice_chat=2"))  cfg->voice_chat = 2;
         if (strstr(s, "sider_on=0"))         cfg->sider_on = 0;
         if (strstr(s, "bgm_mode=4") || strstr(s, "bgm_mute=1")) cfg->bgm_mode = 1;
         else cfg->bgm_mode = 0;
@@ -961,20 +1052,22 @@ static void load_saved_config(const char *root, SpflConfig *cfg)
 static void save_config_files(const char *root, const char *app, const SpflConfig *cfg)
 {
     char cfg_path[SPFL_PATH], dxvk_path[SPFL_PATH], doc_dir[SPFL_PATH], dst_dat[SPFL_PATH], src_dat[SPFL_PATH];
+    int is_pes21 = (cfg->active_game == GAME_PES21);
     const SpflRes *res = &g_resolutions[(cfg->res_idx >= 0 && cfg->res_idx < SPFL_RES_COUNT)
                                         ? cfg->res_idx : SPFL_RES_DEFAULT];
     char cfg_txt[512];
     uint32_t udp_port = g_udp_ports[(cfg->udp_port_idx >= 0 && cfg->udp_port_idx < SPFL_UDP_PORT_COUNT)
                                     ? cfg->udp_port_idx : 0];
     snprintf(cfg_txt, sizeof(cfg_txt),
-             "frame_generation=%d\nwidth=%u\nheight=%u\nfps_hud=%d\naf16=%d\nonline_mode=%d\nudp_port=%u\nsider_on=%d\nbgm_mute=%d\nquick_launch=%d\n",
+             "frame_generation=%d\nwidth=%u\nheight=%u\nfps_hud=%d\naf16=%d\nonline_mode=%d\nudp_port=%u\nvoice_chat=%d\nsider_on=%d\nbgm_mute=%d\nquick_launch=%d\n",
              cfg->framegen ? 1 : 0, res->w, res->h,
-             cfg->fps_hud ? 1 : 0, cfg->af16 ? 1 : 0,
-             cfg->online_mode, udp_port, cfg->sider_on ? 1 : 0,
+             cfg->fps_hud, cfg->af16 ? 1 : 0,
+             cfg->online_mode, udp_port, cfg->voice_chat, cfg->sider_on ? 1 : 0,
              cfg->bgm_mode ? 1 : 0, cfg->quick_launch ? 1 : 0);
     mkdirs(root);
-    snprintf(cfg_path, sizeof(cfg_path), "%s/settings.cfg", root);
+    snprintf(cfg_path, sizeof(cfg_path), "%s/%s", root, is_pes21 ? "settings_pes21.cfg" : "settings.cfg");
     (void)write_whole_file(cfg_path, cfg_txt, strlen(cfg_txt));
+    save_active_game(root, cfg->active_game);
 
     snprintf(dxvk_path, sizeof(dxvk_path), "%s/dxvk.conf", root);
     if (cfg->af16) {
@@ -984,9 +1077,15 @@ static void save_config_files(const char *root, const char *app, const SpflConfi
         (void)unlink(dxvk_path);
     }
 
-    snprintf(doc_dir, sizeof(doc_dir),
-             "%s/prefixes/" SPFL_PREFIX_ID "/drive_c/users/prospero/Documents/SPGAME/Football Life",
-             root);
+    if (is_pes21) {
+        snprintf(doc_dir, sizeof(doc_dir),
+                 "%s/prefixes/" SPFL_PREFIX_ID "/drive_c/users/prospero/Documents/KONAMI/eFootball PES 2021 SEASON UPDATE",
+                 root);
+    } else {
+        snprintf(doc_dir, sizeof(doc_dir),
+                 "%s/prefixes/" SPFL_PREFIX_ID "/drive_c/users/prospero/Documents/SPGAME/Football Life",
+                 root);
+    }
     snprintf(dst_dat, sizeof(dst_dat), "%s/settings.dat", doc_dir);
     snprintf(src_dat, sizeof(src_dat), "%s/runtime/default_settings.dat", app);
     const char *load_from = file_exists(dst_dat) ? dst_dat : src_dat;
@@ -1028,7 +1127,8 @@ void spfl27_apply_game_env(const char *root)
 {
     SpflConfig cfg;
     char dxvk_path[SPFL_PATH];
-    load_saved_config(root, &cfg);
+    int game = load_active_game(root);
+    load_saved_config(root, game, &cfg);
     setenv("CPU_TOPOLOGY", "4:0,1,2,3", 1);
     setenv("WINE_PS5_SUD", "1", 1);
     setenv("PW_PC5_STRETCH", "1", 1);
@@ -1058,13 +1158,27 @@ void spfl27_apply_game_env(const char *root)
         }
     }
     unsetenv("DXVK_HUD");
-    setenv("SPFL_FPS_HUD", cfg.fps_hud ? "1" : "0", 1);
+    {
+        char hud_buf[8];
+        snprintf(hud_buf, sizeof(hud_buf), "%d", cfg.fps_hud);
+        setenv("SPFL_FPS_HUD", hud_buf, 1);
+    }
     {
         char om_buf[8];
         snprintf(om_buf, sizeof(om_buf), "%d", cfg.online_mode);
         setenv("SPFL_ONLINE_MODE", om_buf, 1);
     }
-    setenv("SPFL_LOAD_SIDER", (cfg.sider_on || cfg.online_mode == 2) ? "1" : "0", 1);
+    setenv("SPFL_LOAD_SIDER", (cfg.sider_on || (game == GAME_FL27 && cfg.online_mode == 2)) ? "1" : "0", 1);
+    setenv("SPFL_PESBUL_PES21", (game == GAME_PES21 && cfg.online_mode == 2) ? "1" : "0", 1);
+    setenv("SPFL_PESBUL_IP", "151.247.209.104", 1);
+    setenv("SPFL_VOICE_CHAT", (cfg.voice_chat > 0 && cfg.online_mode > 0) ? (cfg.voice_chat == 2 ? "2" : "1") : "0", 1);
+    if (cfg.voice_chat > 0 && cfg.online_mode > 0) {
+        char pdir[SPFL_PATH], gdir[SPFL_PATH];
+        snprintf(pdir, sizeof(pdir), "%s/prefixes/%s", root, SPFL_PREFIX_ID);
+        snprintf(gdir, sizeof(gdir), "%s/game/%s", root,
+                 game == GAME_PES21 ? "eFootball PES 2021" : "SP Football Life 2027");
+        spfl_voice_start(pdir, gdir, cfg.voice_chat);
+    }
     snprintf(dxvk_path, sizeof(dxvk_path), "%s/dxvk.conf", root);
     if (cfg.af16 && file_exists(dxvk_path)) setenv("DXVK_CONFIG_FILE", dxvk_path, 1);
     else                                    unsetenv("DXVK_CONFIG_FILE");
@@ -1078,8 +1192,43 @@ void spfl27_apply_game_env(const char *root)
 }
 
 /* ---- Game Discovery & Prefix Setup ---- */
-static int find_game_dir(const char *app, char *out, size_t out_size)
+static int find_game_dir_for(int game, const char *app, char *out, size_t out_size)
 {
+    if (game == GAME_PES21) {
+        const char *candidates[] = {
+            "/data/spfl27/game/eFootball PES 2021",
+            "/data/spfl27/game/eFootball PES 2021 SEASON UPDATE",
+            "/data/spfl27/game/PES 2021",
+            "/data/eFootball PES 2021",
+            "/data/eFootball PES 2021 SEASON UPDATE",
+            "/data/PES 2021",
+            "/data/games/eFootball PES 2021",
+            "/data/games/eFootball PES 2021 SEASON UPDATE",
+            "/mnt/usb0/eFootball PES 2021",
+            "/mnt/usb0/eFootball PES 2021 SEASON UPDATE",
+            "/mnt/usb0/PES 2021",
+            "/mnt/usb0/PES2021",
+            "/mnt/usb1/eFootball PES 2021",
+            "/mnt/usb1/eFootball PES 2021 SEASON UPDATE",
+            "/mnt/usb1/PES 2021",
+            "/mnt/usb1/PES2021",
+            "/mnt/ext0/eFootball PES 2021",
+            "/mnt/ext0/eFootball PES 2021 SEASON UPDATE",
+            "/mnt/ext1/eFootball PES 2021",
+            NULL
+        };
+        for (int i = 0; candidates[i]; i++) {
+            char exe[SPFL_PATH];
+            snprintf(exe, sizeof(exe), "%s/PES2021.exe", candidates[i]);
+            if (file_exists(exe)) {
+                snprintf(out, out_size, "%s", candidates[i]);
+                return 0;
+            }
+        }
+        out[0] = 0;
+        return -1;
+    }
+
     char app_game[SPFL_PATH];
     snprintf(app_game, sizeof(app_game), "%s/game", app ? app : "/app0");
     const char *candidates[] = {
@@ -1193,9 +1342,16 @@ static int prepare_for_play(const char *root, const char *app, const char *game_
         }
     }
 
-    int use_pesbul = (cfg->online_mode == 2);
-    int use_nobk   = (cfg->online_mode == 1);
-    if (use_pesbul) {
+    int is_pes21   = (cfg->active_game == GAME_PES21);
+    int use_pesbul = (!is_pes21 && cfg->online_mode == 2);
+    int pes21_pesbul = (is_pes21 && cfg->online_mode == 2);
+    int use_nobk   = (!is_pes21 && cfg->online_mode == 1);
+    int pes21_dinput = 0;
+    if (is_pes21) {
+        char dpath[SPFL_PATH];
+        snprintf(dpath, sizeof(dpath), "%s/dinput8.dll", game_dir);
+        if (cfg->online_mode == 1 && file_exists(dpath)) pes21_dinput = 1;
+    } else if (use_pesbul) {
         char pexe[SPFL_PATH];
         snprintf(pexe, sizeof(pexe), "%s/FL_2027_Online.exe", game_dir);
         if (!file_exists(pexe)) {
@@ -1203,15 +1359,20 @@ static int prepare_for_play(const char *root, const char *app, const char *game_
             return -1;
         }
     }
-    if (cfg->sider_on || use_pesbul || cfg->fps_hud) install_sider_loader(app, prefix_dir);
-    sider_sync_online_mode(game_dir, cfg->online_mode);
-    spfl_sync_sys_ini(root, game_dir, use_pesbul);
+    if (cfg->sider_on || use_pesbul || pes21_pesbul || cfg->fps_hud) install_sider_loader(app, prefix_dir);
+    sider_sync_online_mode(game_dir, cfg->online_mode, is_pes21);
+    if (!is_pes21) spfl_sync_sys_ini(root, game_dir, use_pesbul);
+    else           spfl_sync_cpy_ini(root, game_dir, pes21_pesbul);
     save_config_files(root, app, cfg);
+
+    const char *win_folder = is_pes21 ? "eFootball PES 2021" : "SP Football Life 2027";
+    const char *win_exe    = is_pes21 ? "PES2021.exe"
+                                      : (use_pesbul ? "FL_2027_Online.exe" : "FL_2027.exe");
 
     snprintf(games_dir, sizeof(games_dir), "%s/drive_c/Games", prefix_dir);
     mkdirs(games_dir);
     snprintf(link_table, sizeof(link_table), "%s/.pw-symlinks", games_dir);
-    snprintf(link_line, sizeof(link_line), "SP Football Life 2027\t%s\n", game_dir);
+    snprintf(link_line, sizeof(link_line), "%s\t%s\n", win_folder, game_dir);
     if (write_whole_file(link_table, link_line, strlen(link_line)) != 0) {
         snprintf(err, err_size, "Cannot write link table");
         return -1;
@@ -1221,12 +1382,12 @@ static int prepare_for_play(const char *root, const char *app, const char *game_
     mkdirs(profiles_dir);
     snprintf(prof_path, sizeof(prof_path), "%s/" SPFL_PLAY_ID ".profile", profiles_dir);
     snprintf(content, sizeof(content),
-             "; SP FL 27 PS5\n"
+             "; FL 27 & PES 21 PS5\n"
              "[application]\n"
              "id = " SPFL_PLAY_ID "\n"
-             "name = SP FL 27\n"
-             "executable = C:\\Games\\SP Football Life 2027\\%s\n"
-             "working_directory = C:\\Games\\SP Football Life 2027\n"
+             "name = %s\n"
+             "executable = C:\\Games\\%s\\%s\n"
+             "working_directory = C:\\Games\\%s\n"
              "dll_overrides = d3d8,d3d9,d3d10core,d3d11,dxgi=n;d3d12,d3d12core,amd_ags_x64=b;version=%s;dinput8=%s\n"
              "prefix = " SPFL_PREFIX_ID "\n"
              "runtime = wine-wow64\n"
@@ -1243,9 +1404,10 @@ static int prepare_for_play(const char *root, const char *app, const char *game_
              "\n"
              "[debug]\n"
              "env = WINE_D3D_CONFIG=renderer=vulkan\n",
-             use_pesbul ? "FL_2027_Online.exe" : "FL_2027.exe",
-             (cfg->sider_on || use_pesbul || cfg->fps_hud) ? "n,b" : "b",
-             use_nobk ? "n,b" : "b",
+             is_pes21 ? "eFootball PES 2021" : "SP FL 27",
+             win_folder, win_exe, win_folder,
+             (cfg->sider_on || use_pesbul || pes21_pesbul || cfg->fps_hud) ? "n,b" : "b",
+             (use_nobk || pes21_dinput) ? "n,b" : "b",
              res->w, res->h);
     if (write_whole_file(prof_path, content, strlen(content)) != 0) {
         snprintf(err, err_size, "Cannot write profile");
@@ -1255,34 +1417,48 @@ static int prepare_for_play(const char *root, const char *app, const char *game_
 }
 
 /* ---- Luxury Stadium Glassmorphism UI ---- */
-static void load_launcher_bg(const char *app)
+static uint32_t *load_bg_raw(const char *app, const char *filename)
 {
     const size_t bytes = (size_t)1920 * 1080 * 4;
-    if (g_bg_pixels) return;
-    g_bg_pixels = mmap(NULL, bytes, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANON, -1, 0);
-    if (g_bg_pixels == MAP_FAILED) { g_bg_pixels = NULL; return; }
-    int ok = 0;
-    if (app && app[0]) {
-        char p[SPFL_PATH];
-        snprintf(p, sizeof(p), "%s/sce_sys/bg.bin", app);
-        int fd = open(p, O_RDONLY);
-        if (fd >= 0) {
-            size_t got = 0;
-            while (got < bytes) {
-                ssize_t r = read(fd, (uint8_t *)g_bg_pixels + got, bytes - got);
-                if (r <= 0) break;
-                got += (size_t)r;
-            }
-            close(fd);
-            if (got == bytes) ok = 1;
-        }
+    if (!app || !app[0]) return NULL;
+    char p[SPFL_PATH];
+    snprintf(p, sizeof(p), "%s/sce_sys/%s", app, filename);
+    int fd = open(p, O_RDONLY);
+    if (fd < 0) return NULL;
+    uint32_t *buf = mmap(NULL, bytes, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANON, -1, 0);
+    if (buf == MAP_FAILED) { close(fd); return NULL; }
+    size_t got = 0;
+    while (got < bytes) {
+        ssize_t r = read(fd, (uint8_t *)buf + got, bytes - got);
+        if (r <= 0) break;
+        got += (size_t)r;
     }
-    if (!ok) { munmap(g_bg_pixels, bytes); g_bg_pixels = NULL; }
+    close(fd);
+    if (got != bytes) { munmap(buf, bytes); return NULL; }
+    return buf;
+}
+
+static uint32_t *g_ui_overlay;
+static int g_ui_overlay_valid = 0;
+
+static void load_launcher_bg(const char *app)
+{
+    if (!g_bg_pixels)       g_bg_pixels       = load_bg_raw(app, "bg.bin");
+    if (!g_bg_pes21_pixels) g_bg_pes21_pixels = load_bg_raw(app, "bg_pes21.bin");
+    if (!g_ui_overlay) {
+        g_ui_overlay = mmap(NULL, (size_t)1920 * 1080 * 4, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANON, -1, 0);
+        if (g_ui_overlay == MAP_FAILED) g_ui_overlay = NULL;
+    }
+    g_ui_overlay_valid = 0;
 }
 
 static void free_launcher_bg(void)
 {
-    if (g_bg_pixels) { munmap(g_bg_pixels, (size_t)1920 * 1080 * 4); g_bg_pixels = NULL; }
+    const size_t bytes = (size_t)1920 * 1080 * 4;
+    if (g_bg_pixels)       { munmap(g_bg_pixels, bytes);       g_bg_pixels = NULL; }
+    if (g_bg_pes21_pixels) { munmap(g_bg_pes21_pixels, bytes); g_bg_pes21_pixels = NULL; }
+    if (g_ui_overlay)      { munmap(g_ui_overlay, bytes);      g_ui_overlay = NULL; }
+    g_ui_overlay_valid = 0;
 }
 
 static void bg_add_orb(SpflCanvas *c, float cx, float cy, float rad, int cr, int cg, int cb, float strength)
@@ -1327,20 +1503,85 @@ static void bg_add_star(SpflCanvas *c, float cx, float cy, float len, int cr, in
     bg_add_orb(c, cx, cy, len * 0.42f, cr, cg, cb, strength * 0.75f);
 }
 
-static void draw_bg_live_fx(SpflCanvas *c, float t)
+static void draw_bg_live_fx(SpflCanvas *c, float t, int active_game)
 {
     float breathe = 0.55f + 0.45f * sinf(t * 2.4f);
 
-    /* 1. Dazzling Metallic Gleam + Star Glint across "SP FOOTBALL LIFE 2027" (x=384..1592, y=190..346) */
+    if (active_game == GAME_PES21) {
+        /* 1. 24K Gold Metallic Gleam + Star Glint across "eFOOTBALL PES 2021" title zone */
+        float sweep = fmodf(t * 0.45f, 1.3f);
+        if (sweep < 1.0f) {
+            float sx = 330.0f + sweep * 1330.0f;
+            for (int y = 210; y <= 410; y++) {
+                uint32_t *row = c->px + (size_t)y * (size_t)c->stride;
+                float diag = sx + ((float)y - 310.0f) * 0.58f;
+                int x0 = (int)(diag - 135.0f), x1 = (int)(diag + 135.0f);
+                if (x0 < 360) x0 = 360;
+                if (x1 > 1600) x1 = 1600;
+                for (int x = x0; x <= x1; x++) {
+                    uint32_t px = row[x];
+                    int r = (int)((px >> 16) & 255), g = (int)((px >> 8) & 255), b = (int)(px & 255);
+                    if (r > 145 && g > 125 && b > 80) {
+                        float d = fabsf((float)x - diag) / 135.0f;
+                        float aura = (1.0f - d); aura = aura * aura;
+                        float core = d < 0.28f ? (1.0f - d / 0.28f) : 0.0f;
+                        core = core * core;
+                        row[x] = add_glow_px(px,
+                                             (int)(135.0f * aura + 165.0f * core),
+                                             (int)(105.0f * aura + 145.0f * core),
+                                             (int)(35.0f * aura + 85.0f * core));
+                    }
+                }
+            }
+            if (sx > 410.0f && sx < 1570.0f) {
+                float sp = sinf(sweep * 3.14159f);
+                bg_add_star(c, sx, 255.0f + 26.0f * sinf(sweep * 9.0f),
+                            30.0f, 255, 228, 145, 0.85f * sp);
+            }
+        }
+        /* PES 2021 Royal Gold & Crimson stadium atmosphere */
+        bg_add_orb(c, 960.0f, 415.0f, 52.0f + 16.0f * breathe, 245, 175, 55, 0.28f * breathe);
+        bg_add_star(c, 960.0f, 415.0f, 34.0f + 12.0f * breathe, 255, 225, 130, 0.38f * breathe);
+
+        for (int s = 0; s < 2; s++) {
+            float phase = fmodf(t * (s == 0 ? 0.34f : 0.27f) + (float)s * 0.52f, 1.0f);
+            float head_x = 110.0f + phase * 1700.0f;
+            for (int i = 0; i < 34; i++) {
+                float tr = (float)i / 34.0f;
+                float x = head_x - (float)i * 12.0f;
+                if (x < 80.0f || x > 1840.0f) continue;
+                float nx = (x - 960.0f) / 960.0f;
+                float y = (s == 0)
+                    ? (756.0f + 78.0f * sinf(nx * 3.4f + 0.4f) - 32.0f * cosf(nx * 2.0f))
+                    : (788.0f - 58.0f * sinf(nx * 2.9f - 0.8f) + 22.0f * sinf(nx * 5.0f + t * 1.4f));
+                float fade = (1.0f - tr) * (1.0f - tr);
+                float rad = 6.0f + 13.0f * (1.0f - tr);
+                bg_add_orb(c, x, y, rad,
+                           s == 0 ? 250 : 230, s == 0 ? 185 : 55, s == 0 ? 55 : 85,
+                           0.30f * fade);
+            }
+        }
+        for (int m = 0; m < 16; m++) {
+            float seed = (float)m * 1.6180339f;
+            float life = fmodf(t * (0.14f + 0.01f * (float)(m % 5)) + seed, 1.0f);
+            float mx = 160.0f + fmodf(seed * 634.0f, 1600.0f) + sinf(t * 1.4f + seed * 6.0f) * 24.0f;
+            float my = 930.0f - life * 440.0f;
+            float alpha = sinf(life * 3.14159f) * 0.46f;
+            bg_add_orb(c, mx, my, 7.5f, 255, 200, 85, alpha);
+        }
+        return;
+    }
+
+    /* 1. Dazzling Metallic Gleam + Star Glint across "FOOTBALL LIFE 2027" (x=250..1670, y=295..430) */
     float sweep = fmodf(t * 0.45f, 1.3f);
     if (sweep < 1.0f) {
-        float sx = 330.0f + sweep * 1330.0f;
-        for (int y = 186; y <= 350; y++) {
+        float sx = 220.0f + sweep * 1480.0f;
+        for (int y = 295; y <= 430; y++) {
             uint32_t *row = c->px + (size_t)y * (size_t)c->stride;
-            float diag = sx + ((float)y - 268.0f) * 0.60f;
+            float diag = sx + ((float)y - 362.0f) * 0.58f;
             int x0 = (int)(diag - 135.0f), x1 = (int)(diag + 135.0f);
-            if (x0 < 376) x0 = 376;
-            if (x1 > 1600) x1 = 1600;
+            if (x0 < 245) x0 = 245;
+            if (x1 > 1675) x1 = 1675;
             for (int x = x0; x <= x1; x++) {
                 uint32_t px = row[x];
                 int r = (int)((px >> 16) & 255), g = (int)((px >> 8) & 255), b = (int)(px & 255);
@@ -1356,14 +1597,14 @@ static void draw_bg_live_fx(SpflCanvas *c, float t)
                 }
             }
         }
-        if (sx > 410.0f && sx < 1570.0f) {
+        if (sx > 270.0f && sx < 1640.0f) {
             float sp = sinf(sweep * 3.14159f);
-            bg_add_star(c, sx, 216.0f + 26.0f * sinf(sweep * 9.0f),
+            bg_add_star(c, sx, 328.0f + 24.0f * sinf(sweep * 9.0f),
                         30.0f, 185, 250, 255, 0.85f * sp);
         }
     }
-    bg_add_orb(c, 960.0f, 356.0f, 48.0f + 16.0f * breathe, 55, 240, 235, 0.34f * breathe);
-    bg_add_star(c, 960.0f, 356.0f, 34.0f + 12.0f * breathe, 145, 250, 255, 0.42f * breathe);
+    bg_add_orb(c, 960.0f, 438.0f, 48.0f + 16.0f * breathe, 55, 240, 235, 0.30f * breathe);
+    bg_add_star(c, 960.0f, 438.0f, 34.0f + 12.0f * breathe, 145, 250, 255, 0.38f * breathe);
 
     /* 2. Flowing Twin Cyan-Emerald Energy Trails across the pitch behind cards */
     for (int s = 0; s < 2; s++) {
@@ -1396,11 +1637,14 @@ static void draw_bg_live_fx(SpflCanvas *c, float t)
     }
 }
 
-static void draw_background(SpflCanvas *c)
+static void draw_background(SpflCanvas *c, int active_game)
 {
-    if (g_bg_pixels) { memcpy(c->px, g_bg_pixels, (size_t)1920 * 1080 * 4); return; }
+    uint32_t *src = (active_game == GAME_PES21 && g_bg_pes21_pixels) ? g_bg_pes21_pixels : g_bg_pixels;
+    if (src) { memcpy(c->px, src, (size_t)1920 * 1080 * 4); return; }
+    uint32_t top = (active_game == GAME_PES21) ? rgba(22, 8, 18, 255) : rgba(6, 14, 24, 255);
+    uint32_t bot = (active_game == GAME_PES21) ? rgba(12, 16, 36, 255) : rgba(9, 32, 24, 255);
     for (int y = 0; y < c->h; y++) {
-        uint32_t col = mix_col(rgba(6, 14, 24, 255), rgba(9, 32, 24, 255), (y * 255) / c->h);
+        uint32_t col = mix_col(top, bot, (y * 255) / c->h);
         uint32_t *row = c->px + (size_t)y * (size_t)c->stride;
         for (int x = 0; x < c->w; x++) row[x] = col;
     }
@@ -1440,19 +1684,27 @@ static void draw_gear(SpflCanvas *c, float cx, float cy, float r, uint32_t fg)
 }
 
 static void draw_card(SpflCanvas *c, const SpflFont *font, float x, float y, float w, float h,
-                      int selected, int enabled, const char *title, const char *sub, int is_play)
+                      int selected, int enabled, const char *title, const char *sub, int is_play, int is_pes21)
 {
-    uint32_t accent_a = is_play ? rgba(42, 235, 145, 255) : rgba(70, 185, 255, 255);
-    uint32_t accent_b = is_play ? rgba(16, 165, 105, 255) : rgba(38, 120, 230, 255);
-    uint32_t fill     = selected ? rgba(10, 24, 32, 224)  : rgba(8, 16, 24, 188);
+    uint32_t accent_a = is_play
+        ? (is_pes21 ? rgba(255, 202, 68, 255) : rgba(42, 235, 145, 255))
+        : (is_pes21 ? rgba(235, 80, 105, 255) : rgba(70, 185, 255, 255));
+    uint32_t accent_b = is_play
+        ? (is_pes21 ? rgba(215, 65, 82, 255)  : rgba(16, 165, 105, 255))
+        : (is_pes21 ? rgba(165, 42, 72, 255)  : rgba(38, 120, 230, 255));
+    uint32_t fill     = selected
+        ? (is_pes21 ? rgba(24, 14, 24, 228) : rgba(10, 24, 32, 224))
+        : rgba(8, 16, 24, 188);
     uint32_t text_col = enabled ? (selected ? rgba(255, 255, 255, 255) : rgba(220, 232, 240, 245))
                                 : rgba(130, 145, 152, 190);
-    uint32_t sub_col  = enabled ? (selected ? rgba(160, 235, 200, 250) : rgba(165, 188, 200, 215))
+    uint32_t sub_col  = enabled ? (selected ? (is_pes21 ? rgba(255, 220, 140, 250) : rgba(160, 235, 200, 250))
+                                            : rgba(165, 188, 200, 215))
                                 : rgba(110, 125, 132, 170);
 
     if (selected) {
         draw_shadow(c, x - 6.0f, y - 6.0f, w + 12.0f, h + 12.0f, 28.0f, 34.0f,
-                    is_play ? rgba(32, 225, 135, 115) : rgba(60, 175, 255, 115));
+                    is_play ? (is_pes21 ? rgba(245, 165, 45, 115) : rgba(32, 225, 135, 115))
+                            : (is_pes21 ? rgba(225, 65, 95, 115)  : rgba(60, 175, 255, 115)));
     } else {
         draw_shadow(c, x, y + 4.0f, w, h, 24.0f, 20.0f, rgba(0, 0, 0, 120));
     }
@@ -1462,27 +1714,85 @@ static void draw_card(SpflCanvas *c, const SpflFont *font, float x, float y, flo
 
     float cx = x + 82.0f, cy = y + h * 0.5f;
     draw_circle(c, cx, cy, 42.0f, selected ? accent_a : rgba(255, 255, 255, 24));
-    if (is_play) draw_soccer_ball(c, cx, cy, 24.0f, selected ? rgba(6, 22, 16, 255) : rgba(235, 245, 250, 235));
-    else         draw_gear(c, cx, cy, 23.0f, selected ? rgba(8, 20, 34, 255) : rgba(235, 245, 250, 235));
+    if (is_play) draw_soccer_ball(c, cx, cy, 24.0f, selected ? rgba(14, 14, 18, 255) : rgba(235, 245, 250, 235));
+    else         draw_gear(c, cx, cy, 23.0f, selected ? rgba(14, 14, 22, 255) : rgba(235, 245, 250, 235));
 
     int tx = (int)(x + 150.0f);
-    draw_text(c, font, 44.0f, tx, (int)(cy - 4.0f),  text_col, title, 0);
-    draw_text(c, font, 26.0f, tx, (int)(cy + 34.0f), sub_col,  sub,   0);
+    draw_text(c, font, 42.0f, tx, (int)(cy - 4.0f),  text_col, title, 0);
+    draw_text(c, font, 25.0f, tx, (int)(cy + 34.0f), sub_col,  sub,   0);
+}
+
+static void draw_game_switcher_bar(SpflCanvas *c, const SpflFont *font, int active_game,
+                                   int has_fl27, int has_pes21)
+{
+    /* Sleek top frosted-glass L1 / R1 dual-game pill switcher */
+    float bx = 526.0f, by = 36.0f, bw = 868.0f, bh = 68.0f;
+    draw_shadow(c, bx, by + 4.0f, bw, bh, 34.0f, 22.0f, rgba(0, 0, 0, 145));
+    draw_round_rect(c, bx, by, bw, bh, 34.0f, rgba(8, 16, 26, 212));
+    draw_round_frame(c, bx, by, bw, bh, 34.0f, 1.5f, rgba(255, 255, 255, 55), rgba(255, 255, 255, 55));
+
+    /* L1 & R1 shoulder badges */
+    draw_round_rect(c, bx + 14.0f, by + 16.0f, 54.0f, 36.0f, 12.0f, rgba(255, 255, 255, 32));
+    draw_text(c, font, 20.0f, (int)(bx + 41.0f), (int)(by + 41.0f), rgba(225, 238, 248, 245), "L1", 1);
+    draw_round_rect(c, bx + bw - 68.0f, by + 16.0f, 54.0f, 36.0f, 12.0f, rgba(255, 255, 255, 32));
+    draw_text(c, font, 20.0f, (int)(bx + bw - 41.0f), (int)(by + 41.0f), rgba(225, 238, 248, 245), "R1", 1);
+
+    /* Two game pills inside the bar */
+    float px0 = bx + 80.0f, pw = 344.0f, ph = 52.0f, py = by + 8.0f, gap = 20.0f;
+    static const char *const labels[GAME_COUNT] = { "FOOTBALL LIFE 2027", "eFOOTBALL PES 2021" };
+    int installed[GAME_COUNT] = { has_fl27, has_pes21 };
+
+    for (int g = 0; g < GAME_COUNT; g++) {
+        float px = px0 + (float)g * (pw + gap);
+        int active = (g == active_game);
+        if (active) {
+            uint32_t ca = (g == GAME_PES21) ? rgba(255, 198, 60, 255) : rgba(42, 235, 155, 255);
+            uint32_t cb = (g == GAME_PES21) ? rgba(220, 58, 82, 255)  : rgba(55, 185, 255, 255);
+            draw_round_rect(c, px, py, pw, ph, 26.0f,
+                            (g == GAME_PES21) ? rgba(48, 18, 28, 242) : rgba(14, 46, 58, 242));
+            draw_round_frame(c, px, py, pw, ph, 26.0f, 2.5f, ca, cb);
+        } else {
+            draw_round_rect(c, px, py, pw, ph, 26.0f, rgba(16, 24, 34, 140));
+        }
+        /* Status indicator dot */
+        uint32_t dot_col = installed[g]
+            ? ((g == GAME_PES21) ? rgba(255, 205, 75, 255) : rgba(55, 238, 155, 255))
+            : rgba(160, 175, 185, 140);
+        draw_circle(c, px + 26.0f, py + ph * 0.5f, 6.0f, dot_col);
+        draw_text(c, font, 23.0f, (int)(px + pw * 0.5f + 8.0f), (int)(py + 34.0f),
+                  active ? rgba(255, 255, 255, 255) : rgba(175, 195, 210, 200), labels[g], 1);
+    }
 }
 
 static void render_home(SpflCanvas *c, const SpflFont *font, int selected, const SpflConfig *cfg,
-                        const char *game_dir, const char *status_msg, int busy)
+                        const char game_dirs[GAME_COUNT][SPFL_PATH], const char *status_msg, int busy)
 {
     const SpflRes *res = &g_resolutions[cfg->res_idx];
+    int g = (cfg->active_game == GAME_PES21) ? GAME_PES21 : GAME_FL27;
+    int is_pes21 = (g == GAME_PES21);
+    const char *game_dir = game_dirs[g];
     int found = game_dir[0] != 0;
+    int on_ssd = found && strncmp(game_dir, "/data/", 6) == 0;
 
-    if (!g_bg_pixels) {
-        draw_text(c, font, 80.0f, 960, 210, rgba(255, 255, 255, 255), "SP FOOTBALL LIFE 2027", 1);
+    draw_game_switcher_bar(c, font, g, game_dirs[GAME_FL27][0] != 0, game_dirs[GAME_PES21][0] != 0);
+
+    if (is_pes21) {
+        if (!g_bg_pes21_pixels) {
+            draw_text(c, font, 82.0f, 960, 268, rgba(255, 255, 255, 255), "eFOOTBALL PES 2021", 1);
+            draw_text(c, font, 27.0f, 960, 316, rgba(255, 210, 95, 245), "SEASON UPDATE", 1);
+        }
+    } else if (!g_bg_pixels) {
+        draw_text(c, font, 82.0f, 960, 268, rgba(255, 255, 255, 255), "FOOTBALL LIFE 2027", 1);
     }
 
-    const char *play_sub = cfg->online_mode == 2 ? "Online Mode (PESBUL)"
-                         : (cfg->online_mode == 1 ? "Online Mode (NOBK)"
+    char play_sub[128];
+    const char *mode_txt = cfg->online_mode == 2 ? (is_pes21 ? "Online Mode" : "Online (PESBUL)")
+                         : (cfg->online_mode == 1 ? (is_pes21 ? "Online Mode" : "Online (NOBK)")
                          : (cfg->sider_on ? "Kick Off  •  Sider ON" : "Kick Off  •  Fast Boot"));
+    if (found)
+        snprintf(play_sub, sizeof(play_sub), "%s  •  %s", mode_txt, on_ssd ? "SSD" : "USB");
+    else
+        snprintf(play_sub, sizeof(play_sub), "Not Installed  •  Connect USB");
 
     char set_sub[128];
     snprintf(set_sub, sizeof(set_sub), "%s  •  %s  •  HDR %s",
@@ -1490,18 +1800,24 @@ static void render_home(SpflCanvas *c, const SpflFont *font, int selected, const
              cfg->framegen ? "120 FG" : (cfg->fps_ingame ? "60 FPS" : "30 FPS"),
              cfg->hdr ? "ON" : "OFF");
 
-    draw_card(c, font, 355.0f, 740.0f, 565.0f, 168.0f, selected == 0 && !busy, found, "PLAY", play_sub, 1);
-    draw_card(c, font, 1000.0f, 740.0f, 565.0f, 168.0f, selected == 1 && !busy, 1, "SETTINGS", set_sub, 0);
+    draw_card(c, font, 355.0f, 740.0f, 565.0f, 168.0f, selected == 0 && !busy, found,
+              is_pes21 ? "PLAY PES 2021" : "PLAY FL 27", play_sub, 1, is_pes21);
+    draw_card(c, font, 1000.0f, 740.0f, 565.0f, 168.0f, selected == 1 && !busy, 1,
+              "SETTINGS", set_sub, 0, is_pes21);
 
     if ((status_msg && status_msg[0]) || !found) {
-        draw_round_rect(c, 520.0f, 945.0f, 880.0f, 58.0f, 16.0f, rgba(6, 14, 22, 220));
-        uint32_t fc = found ? rgba(55, 220, 145, 140) : rgba(245, 180, 65, 175);
-        draw_round_frame(c, 520.0f, 945.0f, 880.0f, 58.0f, 16.0f, 1.5f, fc, fc);
+        draw_round_rect(c, 460.0f, 945.0f, 1000.0f, 58.0f, 16.0f, rgba(6, 14, 22, 224));
+        uint32_t fc = found
+            ? (is_pes21 ? rgba(255, 198, 65, 165) : rgba(55, 220, 145, 140))
+            : rgba(245, 180, 65, 175);
+        draw_round_frame(c, 460.0f, 945.0f, 1000.0f, 58.0f, 16.0f, 1.5f, fc, fc);
         if (status_msg && status_msg[0]) {
-            draw_text(c, font, 26.0f, 960, 983, rgba(175, 245, 210, 255), status_msg, 1);
+            draw_text(c, font, 25.0f, 960, 983,
+                      is_pes21 ? rgba(255, 225, 150, 255) : rgba(175, 245, 210, 255), status_msg, 1);
         } else {
-            draw_text(c, font, 26.0f, 960, 983, rgba(255, 200, 95, 255),
-                      "Game folder not found - connect USB and press Triangle", 1);
+            draw_text(c, font, 24.0f, 960, 983, rgba(255, 200, 95, 255),
+                      is_pes21 ? "PES 2021 not found - connect USB with \"eFootball PES 2021\" & press Triangle"
+                               : "FL 27 not found - connect USB with \"SP Football Life 2027\" & press Triangle", 1);
         }
     }
 }
@@ -1513,6 +1829,96 @@ static int tab_row_count(int tab)
     return TOOL_ROW_COUNT;
 }
 
+typedef struct SpflTheme {
+    uint32_t scrim;
+    uint32_t panel_bg;
+    uint32_t panel_glow;
+    uint32_t accent_a;
+    uint32_t accent_b;
+    uint32_t row_bg;
+    uint32_t row_sel_bg;
+    uint32_t pill_bg;
+    uint32_t pill_sel_bg;
+    uint32_t val_col;
+    uint32_t val_sel_col;
+    uint32_t banner_bg;
+    uint32_t hint_col;
+} SpflTheme;
+
+static SpflTheme spfl_get_theme(int is_pes21)
+{
+    if (is_pes21) {
+        return (SpflTheme){
+            .scrim       = rgba(14,  6, 16, 206),
+            .panel_bg    = rgba(18, 10, 22, 242),
+            .panel_glow  = rgba(235, 145, 50, 58),
+            .accent_a    = rgba(255, 202, 68, 255),
+            .accent_b    = rgba(225,  58, 96, 255),
+            .row_bg      = rgba(26, 14, 28, 185),
+            .row_sel_bg  = rgba(54, 20, 34, 246),
+            .pill_bg     = rgba(16,  9, 20, 215),
+            .pill_sel_bg = rgba(74, 28, 42, 245),
+            .val_col     = rgba(232, 198, 155, 235),
+            .val_sel_col = rgba(255, 222, 118, 255),
+            .banner_bg   = rgba(34, 14, 26, 232),
+            .hint_col    = rgba(245, 208, 145, 240),
+        };
+    }
+    return (SpflTheme){
+        .scrim       = rgba( 3, 11, 18, 202),
+        .panel_bg    = rgba( 8, 20, 30, 240),
+        .panel_glow  = rgba( 40, 200, 220, 55),
+        .accent_a    = rgba( 42, 235, 165, 255),
+        .accent_b    = rgba( 60, 185, 255, 255),
+        .row_bg      = rgba( 12, 26, 38, 185),
+        .row_sel_bg  = rgba( 16, 54, 66, 246),
+        .pill_bg     = rgba(  8, 18, 28, 215),
+        .pill_sel_bg = rgba( 18, 68, 78, 245),
+        .val_col     = rgba(158, 212, 238, 235),
+        .val_sel_col = rgba( 95, 250, 185, 255),
+        .banner_bg   = rgba(  8, 30, 42, 232),
+        .hint_col    = rgba(160, 238, 212, 240),
+    };
+}
+
+static void draw_setting_row(SpflCanvas *c, const SpflFont *font, const SpflTheme *th,
+                             float x, float y, float w, float h, int sel,
+                             const char *name, const char *val, int is_action)
+{
+    if (sel) draw_shadow(c, x - 2.0f, y - 2.0f, w + 4.0f, h + 4.0f, 14.0f, 16.0f, th->panel_glow);
+    draw_round_rect(c, x, y, w, h, 13.0f, sel ? th->row_sel_bg : th->row_bg);
+    if (sel) {
+        draw_round_frame(c, x, y, w, h, 13.0f, 2.2f, th->accent_a, th->accent_b);
+        /* Crisp luxury left vertical neon indicator bar */
+        draw_round_rect(c, x + 8.0f, y + 10.0f, 5.0f, h - 20.0f, 2.5f, th->accent_a);
+    } else {
+        draw_round_frame(c, x, y, w, h, 13.0f, 1.0f, rgba(255, 255, 255, 24), rgba(255, 255, 255, 24));
+    }
+
+    int base_y = (int)(y + h * 0.5f + 9.0f);
+    draw_text(c, font, 24.0f, (int)(x + 34.0f), base_y,
+              sel ? rgba(255, 255, 255, 255) : rgba(210, 224, 236, 228), name, 0);
+
+    /* Sleek rounded value pill on the right */
+    float pill_w = is_action ? 168.0f : 330.0f;
+    float pill_h = h - 14.0f;
+    float pill_x = x + w - pill_w - 16.0f;
+    float pill_y = y + 7.0f;
+    draw_round_rect(c, pill_x, pill_y, pill_w, pill_h, pill_h * 0.5f,
+                    sel ? th->pill_sel_bg : th->pill_bg);
+    if (sel)
+        draw_round_frame(c, pill_x, pill_y, pill_w, pill_h, pill_h * 0.5f, 1.6f, th->accent_a, th->accent_b);
+    else
+        draw_round_frame(c, pill_x, pill_y, pill_w, pill_h, pill_h * 0.5f, 1.0f,
+                         rgba(255, 255, 255, 28), rgba(255, 255, 255, 28));
+
+    char val_disp[96];
+    if (is_action) snprintf(val_disp, sizeof(val_disp), "%s", val);
+    else           snprintf(val_disp, sizeof(val_disp), sel ? "<  %s  >" : "%s", val);
+    draw_text(c, font, 22.0f, (int)(pill_x + pill_w * 0.5f), base_y - 1,
+              sel ? th->val_sel_col : th->val_col, val_disp, 1);
+}
+
 static void render_settings(SpflCanvas *c, const SpflFont *font, int tab, int row,
                             const SpflConfig *cfg, const SpflSiderState *sider,
                             const char *game_dir, const char *tool_msg)
@@ -1522,29 +1928,51 @@ static void render_settings(SpflCanvas *c, const SpflFont *font, int tab, int ro
         "ONLINE & SIDER",
         "TOOLS & PATCHES",
     };
+    int is_pes21 = (cfg->active_game == GAME_PES21);
+    SpflTheme th = spfl_get_theme(is_pes21);
 
-    draw_round_rect(c, 0.0f, 0.0f, 1920.0f, 1080.0f, 0.0f, rgba(4, 10, 16, 190));
-    draw_text(c, font, 56.0f, 960, 118, rgba(255, 255, 255, 255), "SETTINGS", 1);
+    /* Luxury themed backdrop scrim */
+    draw_round_rect(c, 0.0f, 0.0f, 1920.0f, 1080.0f, 0.0f, th.scrim);
 
-    /* Tab bar (L1 / R1) */
-    float tx0 = 340.0f, ty = 148.0f, tw = 400.0f, th = 56.0f, tgap = 20.0f;
+    /* Bespoke Per-Game Header Pill + Flanking Luxury Hairlines */
+    draw_line(c, 340.0f, 82.0f, 650.0f, 82.0f, 2.0f, rgba((int)((th.accent_a >> 16) & 255), (int)((th.accent_a >> 8) & 255), (int)(th.accent_a & 255), 110));
+    draw_line(c, 1270.0f, 82.0f, 1580.0f, 82.0f, 2.0f, rgba((int)((th.accent_b >> 16) & 255), (int)((th.accent_b >> 8) & 255), (int)(th.accent_b & 255), 110));
+    float hx = 670.0f, hy = 48.0f, hw = 580.0f, hh = 68.0f;
+    draw_shadow(c, hx, hy, hw, hh, 34.0f, 24.0f, th.panel_glow);
+    draw_round_rect(c, hx, hy, hw, hh, 34.0f, th.panel_bg);
+    draw_round_frame(c, hx, hy, hw, hh, 34.0f, 2.2f, th.accent_a, th.accent_b);
+    draw_circle(c, hx + 36.0f, hy + hh * 0.5f, 7.5f, th.accent_a);
+    draw_circle(c, hx + hw - 36.0f, hy + hh * 0.5f, 7.5f, th.accent_b);
+    draw_text(c, font, 30.0f, 960, (int)(hy + 44.0f), rgba(255, 255, 255, 255),
+              is_pes21 ? "eFOOTBALL PES 2021  •  SETTINGS" : "FOOTBALL LIFE 2027  •  SETTINGS", 1);
+
+    /* Sleek Tab Bar with L1 / R1 shoulder badges */
+    float bar_x = 340.0f, ty = 138.0f, th_h = 58.0f;
+    draw_round_rect(c, bar_x, ty + 10.0f, 54.0f, 38.0f, 12.0f, rgba(255, 255, 255, 28));
+    draw_text(c, font, 20.0f, (int)(bar_x + 27.0f), (int)(ty + 36.0f), rgba(235, 242, 248, 240), "L1", 1);
+    draw_round_rect(c, bar_x + 1240.0f - 54.0f, ty + 10.0f, 54.0f, 38.0f, 12.0f, rgba(255, 255, 255, 28));
+    draw_text(c, font, 20.0f, (int)(bar_x + 1240.0f - 27.0f), (int)(ty + 36.0f), rgba(235, 242, 248, 240), "R1", 1);
+
+    float tx0 = bar_x + 70.0f, tw = 354.0f, tgap = 19.0f;
     for (int t = 0; t < TAB_COUNT; t++) {
         float x = tx0 + (float)t * (tw + tgap);
         int active = (t == tab);
-        draw_round_rect(c, x, ty, tw, th, 14.0f,
-                        active ? rgba(22, 60, 74, 245) : rgba(12, 22, 30, 200));
+        if (active) draw_shadow(c, x, ty, tw, th_h, 29.0f, 18.0f, th.panel_glow);
+        draw_round_rect(c, x, ty, tw, th_h, 29.0f, active ? th.row_sel_bg : th.panel_bg);
         if (active)
-            draw_round_frame(c, x, ty, tw, th, 14.0f, 2.5f, rgba(45, 230, 145, 255), rgba(70, 175, 255, 255));
+            draw_round_frame(c, x, ty, tw, th_h, 29.0f, 2.4f, th.accent_a, th.accent_b);
         else
-            draw_round_frame(c, x, ty, tw, th, 14.0f, 1.2f, rgba(255, 255, 255, 36), rgba(255, 255, 255, 36));
-        draw_text(c, font, 24.0f, (int)(x + tw * 0.5f), (int)(ty + 37.0f),
-                  active ? rgba(255, 255, 255, 255) : rgba(165, 190, 205, 210), tab_names[t], 1);
+            draw_round_frame(c, x, ty, tw, th_h, 29.0f, 1.2f, rgba(255, 255, 255, 34), rgba(255, 255, 255, 34));
+        draw_text(c, font, 23.0f, (int)(x + tw * 0.5f), (int)(ty + 37.0f),
+                  active ? rgba(255, 255, 255, 255) : rgba(175, 192, 208, 205), tab_names[t], 1);
     }
 
-    float px = 340.0f, py = 224.0f, pw = 1240.0f, ph = 696.0f;
-    draw_shadow(c, px, py, pw, ph, 26.0f, 36.0f, rgba(0, 0, 0, 170));
-    draw_round_rect(c, px, py, pw, ph, 24.0f, rgba(10, 20, 28, 236));
-    draw_round_frame(c, px, py, pw, ph, 24.0f, 2.0f, rgba(75, 195, 255, 125), rgba(75, 195, 255, 125));
+    /* Main Frosted-Glass Luxury Panel */
+    float px = 340.0f, py = 216.0f, pw = 1240.0f, ph = 706.0f;
+    draw_shadow(c, px, py, pw, ph, 26.0f, 40.0f, rgba(0, 0, 0, 185));
+    draw_shadow(c, px - 2.0f, py - 2.0f, pw + 4.0f, ph + 4.0f, 28.0f, 26.0f, th.panel_glow);
+    draw_round_rect(c, px, py, pw, ph, 24.0f, th.panel_bg);
+    draw_round_frame(c, px, py, pw, ph, 24.0f, 2.2f, th.accent_a, th.accent_b);
 
     if (tab == TAB_DISPLAY) {
         static const char *const names[GFX_ROW_COUNT] = {
@@ -1566,32 +1994,23 @@ static void render_settings(SpflCanvas *c, const SpflFont *font, int tab, int ro
         vals[GFX_ROW_REPLAY_FPS]   = cfg->fps_replay ? "60 FPS" : "30 FPS";
         vals[GFX_ROW_HDR]          = cfg->hdr ? "ON" : "OFF";
         vals[GFX_ROW_VSYNC]        = cfg->vsync == 0 ? "OFF" : (cfg->vsync == 2 ? "Enable 2" : "Enable 1");
-        vals[GFX_ROW_HUD]          = cfg->fps_hud ? "ON" : "OFF";
+        vals[GFX_ROW_HUD]          = cfg->fps_hud == 1 ? "FPS + Ping"
+                                   : (cfg->fps_hud == 2 ? "Ping Only"
+                                   : (cfg->fps_hud == 3 ? "FPS Only" : "OFF"));
         vals[GFX_ROW_AF16]         = cfg->af16 ? "16x (Crisp Pitch)" : "Auto";
         vals[GFX_ROW_BGM]          = cfg->bgm_mode ? "OFF" : "ON";
-        vals[GFX_ROW_QUICK_LAUNCH] = cfg->quick_launch ? "ON (Hold L1: Menu)" : "OFF";
+        vals[GFX_ROW_QUICK_LAUNCH] = cfg->quick_launch ? "ON (Hold L1)" : "OFF";
 
-        float ry = py + 22.0f, rh = 58.0f, gap = 7.0f;
+        float ry = py + 24.0f, rh = 58.0f, gap = 8.0f;
         for (int i = 0; i < GFX_ROW_COUNT; i++) {
-            int sel = (i == row);
             float y = ry + (float)i * (rh + gap);
-            draw_round_rect(c, px + 28.0f, y, pw - 56.0f, rh, 12.0f,
-                            sel ? rgba(22, 52, 64, 245) : rgba(14, 28, 38, 180));
-            if (sel) draw_round_frame(c, px + 28.0f, y, pw - 56.0f, rh, 12.0f, 2.5f,
-                                      rgba(45, 230, 145, 255), rgba(70, 175, 255, 255));
-            else     draw_round_frame(c, px + 28.0f, y, pw - 56.0f, rh, 12.0f, 1.2f,
-                                      rgba(255, 255, 255, 26), rgba(255, 255, 255, 26));
-            draw_text(c, font, 25.0f, (int)(px + 62.0f), (int)(y + 38.0f),
-                      sel ? rgba(255, 255, 255, 255) : rgba(205, 222, 232, 230), names[i], 0);
-            char val_disp[96];
-            snprintf(val_disp, sizeof(val_disp), sel ? "<  %s  >" : "%s", vals[i]);
-            draw_text(c, font, 25.0f, (int)(px + pw - 250.0f), (int)(y + 38.0f),
-                      sel ? rgba(85, 245, 170, 255) : rgba(155, 205, 235, 235), val_disp, 1);
+            draw_setting_row(c, font, &th, px + 28.0f, y, pw - 56.0f, rh, i == row, names[i], vals[i], 0);
         }
     } else if (tab == TAB_ONLINE_SIDER) {
         static const char *const names[ONL_ROW_COUNT] = {
             "Online Mode",
             "Online UDP Port (P2P)",
+            "Voice Chat",
             "Built-in Sider Loader",
             "Sider Overlay Menu",
             "Sider: Stadium Server",
@@ -1601,11 +2020,13 @@ static void render_settings(SpflCanvas *c, const SpflFont *font, int tab, int ro
             "Sider: Weather & Nets",
         };
         const char *vals[ONL_ROW_COUNT];
-        vals[ONL_ROW_ONLINE]      = cfg->online_mode == 2 ? "PESBUL Online"
-                                  : (cfg->online_mode == 1 ? "NOBK Online" : "OFF (Fast 4s Boot)");
+        vals[ONL_ROW_ONLINE]      = cfg->online_mode == 2 ? (is_pes21 ? "Online (PESBUL)" : "PESBUL Online")
+                                  : (cfg->online_mode == 1 ? "NOBK Online" : "OFF (Fast Boot)");
         vals[ONL_ROW_UDP_PORT]    = g_udp_port_labels[(cfg->udp_port_idx >= 0 && cfg->udp_port_idx < SPFL_UDP_PORT_COUNT)
                                                       ? cfg->udp_port_idx : 0];
-        vals[ONL_ROW_SIDER]       = cfg->sider_on ? "ON  (L3+R3 Menu)" : "OFF";
+        vals[ONL_ROW_VOICE]       = cfg->voice_chat == 2 ? "Friendly Rooms Only"
+                                  : (cfg->voice_chat == 1 ? "All Online Matches" : "OFF");
+        vals[ONL_ROW_SIDER]       = cfg->sider_on ? "ON (L3+R3 Menu)" : "OFF";
         vals[ONL_ROW_OVERLAY]     = sider->loaded ? (sider->overlay ? "ON" : "OFF") : "No sider.ini";
         vals[ONL_ROW_STADIUMS]    = sider->loaded ? (sider->stadiums ? "ON" : "OFF") : "No sider.ini";
         vals[ONL_ROW_SCOREBOARDS] = sider->loaded ? (sider->scoreboards ? "ON" : "OFF") : "No sider.ini";
@@ -1613,88 +2034,80 @@ static void render_settings(SpflCanvas *c, const SpflFont *font, int tab, int ro
         vals[ONL_ROW_CAMERA]      = sider->loaded ? (sider->camera ? "ON" : "OFF") : "No sider.ini";
         vals[ONL_ROW_WEATHER]     = sider->loaded ? (sider->weather_nets ? "ON" : "OFF") : "No sider.ini";
 
-        float ry = py + 22.0f, rh = 58.0f, gap = 7.0f;
+        float ry = py + 20.0f, rh = 53.0f, gap = 6.5f;
         for (int i = 0; i < ONL_ROW_COUNT; i++) {
-            int sel = (i == row);
             float y = ry + (float)i * (rh + gap);
-            draw_round_rect(c, px + 28.0f, y, pw - 56.0f, rh, 12.0f,
-                            sel ? rgba(22, 52, 64, 245) : rgba(14, 28, 38, 180));
-            if (sel) draw_round_frame(c, px + 28.0f, y, pw - 56.0f, rh, 12.0f, 2.5f,
-                                      rgba(45, 230, 145, 255), rgba(70, 175, 255, 255));
-            else     draw_round_frame(c, px + 28.0f, y, pw - 56.0f, rh, 12.0f, 1.2f,
-                                      rgba(255, 255, 255, 26), rgba(255, 255, 255, 26));
-            draw_text(c, font, 26.0f, (int)(px + 62.0f), (int)(y + 41.0f),
-                      sel ? rgba(255, 255, 255, 255) : rgba(205, 222, 232, 230), names[i], 0);
-            char val_disp[96];
-            snprintf(val_disp, sizeof(val_disp), sel ? "<  %s  >" : "%s", vals[i]);
-            draw_text(c, font, 26.0f, (int)(px + pw - 250.0f), (int)(y + 41.0f),
-                      sel ? rgba(85, 245, 170, 255) : rgba(155, 205, 235, 235), val_disp, 1);
+            draw_setting_row(c, font, &th, px + 28.0f, y, pw - 56.0f, rh, i == row, names[i], vals[i], 0);
         }
-        draw_round_rect(c, px + 28.0f, py + ph - 72.0f, pw - 56.0f, 50.0f, 12.0f, rgba(8, 28, 38, 225));
-        draw_text(c, font, 21.0f, 960, (int)(py + ph - 40.0f), rgba(155, 235, 200, 245),
+        draw_round_rect(c, px + 28.0f, py + ph - 72.0f, pw - 56.0f, 50.0f, 14.0f, th.banner_bg);
+        draw_round_frame(c, px + 28.0f, py + ph - 72.0f, pw - 56.0f, 50.0f, 14.0f, 1.2f, th.accent_a, th.accent_b);
+        draw_text(c, font, 21.0f, 960, (int)(py + ph - 40.0f), th.hint_col,
                   "Sider: L3+R3 Toggle • L1/R1 Mod • L2/R2 Cam -/+ • D-Pad Browse  |  Keyboard: Touchpad", 1);
     } else {
-        /* System Health Check Banner */
+        /* System Health Check Banner (Game-Aware & Themed) */
         int has_game = game_dir[0] != 0;
         int on_ssd   = has_game && strncmp(game_dir, "/data/", 6) == 0;
         char chk[1024], usb[256];
         int has_sider = 0, has_nobk = 0, has_pesbul = 0, has_usb = (find_usb_root(usb, sizeof(usb)) == 0);
         if (has_game) {
-            snprintf(chk, sizeof(chk), "%s/SiderAddons/sider.dll", game_dir);
-            has_sider = file_exists(chk);
+            has_sider = spfl_has_sider_dll(game_dir);
             snprintf(chk, sizeof(chk), "%s/dinput8.dll", game_dir);
             has_nobk = file_exists(chk);
-            snprintf(chk, sizeof(chk), "%s/FL_2027_Online.exe", game_dir);
-            has_pesbul = file_exists(chk);
+            if (is_pes21) {
+                has_pesbul = 1; /* Built-in PESBUL 2021 DNS Redirect */
+            } else {
+                snprintf(chk, sizeof(chk), "%s/FL_2027_Online.exe", game_dir);
+                has_pesbul = file_exists(chk);
+            }
         }
         const char *onl_str = (has_nobk && has_pesbul) ? "NOBK+PESBUL"
                             : (has_nobk ? "NOBK" : (has_pesbul ? "PESBUL" : "No"));
         char health[256];
         int stadiums = has_game ? spfl_count_stadium_packs(game_dir) : 0;
         snprintf(health, sizeof(health),
-                 "Game: %s (%s) • Sider: %s (%d Stds) • Online: %s • USB: %s",
+                 "%s: %s (%s) • Sider: %s (%d Stds) • Online: %s • USB: %s",
+                 is_pes21 ? "PES 2021" : "FL 27",
                  has_game ? "OK" : "Missing",
                  has_game ? (on_ssd ? "SSD" : "USB") : "-",
                  has_sider ? "OK" : "No",
                  stadiums,
                  onl_str,
                  has_usb ? "OK" : "None");
-        draw_round_rect(c, px + 28.0f, py + 24.0f, pw - 56.0f, 64.0f, 14.0f, rgba(8, 30, 42, 230));
-        draw_round_frame(c, px + 28.0f, py + 24.0f, pw - 56.0f, 64.0f, 14.0f, 1.5f,
-                         has_game ? rgba(55, 225, 150, 150) : rgba(245, 180, 65, 175),
-                         has_game ? rgba(70, 175, 255, 150) : rgba(245, 180, 65, 175));
-        draw_text(c, font, 23.0f, 960, (int)(py + 64.0f), rgba(185, 245, 220, 255), health, 1);
+        draw_round_rect(c, px + 28.0f, py + 24.0f, pw - 56.0f, 64.0f, 16.0f, th.banner_bg);
+        draw_round_frame(c, px + 28.0f, py + 24.0f, pw - 56.0f, 64.0f, 16.0f, 1.8f,
+                         has_game ? th.accent_a : rgba(245, 180, 65, 200),
+                         has_game ? th.accent_b : rgba(245, 180, 65, 200));
+        draw_text(c, font, 23.0f, 960, (int)(py + 64.0f), th.hint_col, health, 1);
 
-        static const char *const actions[TOOL_ROW_COUNT] = {
-            "Backup Saves to USB  (SPFL27_BACKUP)",
-            "Restore Saves from USB  (SPFL27_BACKUP)",
-            "Install Patches / Option File / Sider / NOBK  (SPFL27_PATCHES)",
-            "Gameplay Switcher  (dt18_all.cpk: FL27 / Custom)",
-            "Copy Game from USB to Internal SSD  (Faster Boot)",
-        };
-        float ry = py + 112.0f, rh = 86.0f, gap = 14.0f;
+        const char *actions[TOOL_ROW_COUNT];
+        actions[TOOL_ROW_BACKUP]     = is_pes21 ? "Backup PES 2021 Saves to USB  (PES21_BACKUP)"
+                                                : "Backup FL 27 Saves to USB  (SPFL27_BACKUP)";
+        actions[TOOL_ROW_RESTORE]    = is_pes21 ? "Restore PES 2021 Saves from USB  (PES21_BACKUP)"
+                                                : "Restore FL 27 Saves from USB  (SPFL27_BACKUP)";
+        actions[TOOL_ROW_PATCHES]    = is_pes21 ? "Install PES 2021 Patches / Option File / Sider  (PES21_PATCHES)"
+                                                : "Install FL 27 Patches / Option File / Sider  (SPFL27_PATCHES)";
+        actions[TOOL_ROW_GAMEPLAY]   = is_pes21 ? "Gameplay Switcher  (dt18_all.cpk: PES 21 / Custom)"
+                                                : "Gameplay Switcher  (dt18_all.cpk: FL 27 / Custom)";
+        actions[TOOL_ROW_COPY_SSD]   = is_pes21 ? "Copy PES 2021 from USB to Internal SSD  (Faster Boot)"
+                                                : "Copy FL 27 from USB to Internal SSD  (Faster Boot)";
+        actions[TOOL_ROW_VOICE_TEST] = "Test Microphone  (DualSense / Headset)";
+
+        float ry = py + 106.0f, rh = 72.0f, gap = 10.0f;
         for (int i = 0; i < TOOL_ROW_COUNT; i++) {
-            int sel = (i == row);
             float y = ry + (float)i * (rh + gap);
-            draw_round_rect(c, px + 28.0f, y, pw - 56.0f, rh, 14.0f,
-                            sel ? rgba(22, 52, 64, 245) : rgba(14, 28, 38, 180));
-            if (sel) draw_round_frame(c, px + 28.0f, y, pw - 56.0f, rh, 14.0f, 2.5f,
-                                      rgba(45, 230, 145, 255), rgba(70, 175, 255, 255));
-            else     draw_round_frame(c, px + 28.0f, y, pw - 56.0f, rh, 14.0f, 1.2f,
-                                      rgba(255, 255, 255, 26), rgba(255, 255, 255, 26));
-            draw_text(c, font, 26.0f, (int)(px + 62.0f), (int)(y + 52.0f),
-                      sel ? rgba(255, 255, 255, 255) : rgba(205, 222, 232, 230), actions[i], 0);
-            draw_text(c, font, 24.0f, (int)(px + pw - 140.0f), (int)(y + 52.0f),
-                      sel ? rgba(85, 245, 170, 255) : rgba(140, 185, 210, 210), sel ? "[ X ] Run" : "Run", 1);
+            draw_setting_row(c, font, &th, px + 28.0f, y, pw - 56.0f, rh, i == row,
+                             actions[i], (i == row) ? "[ X ] Run" : "Run", 1);
         }
 
         if (tool_msg && tool_msg[0]) {
-            draw_round_rect(c, px + 28.0f, py + ph - 72.0f, pw - 56.0f, 50.0f, 12.0f, rgba(10, 34, 44, 235));
-            draw_text(c, font, 23.0f, 960, (int)(py + ph - 40.0f), rgba(165, 245, 205, 255), tool_msg, 1);
+            draw_round_rect(c, px + 28.0f, py + ph - 72.0f, pw - 56.0f, 50.0f, 14.0f, th.banner_bg);
+            draw_round_frame(c, px + 28.0f, py + ph - 72.0f, pw - 56.0f, 50.0f, 14.0f, 1.2f, th.accent_a, th.accent_b);
+            draw_text(c, font, 23.0f, 960, (int)(py + ph - 40.0f), th.val_sel_col, tool_msg, 1);
         }
     }
 
-    draw_text(c, font, 23.0f, 960, 965, rgba(185, 210, 225, 220),
+    draw_round_rect(c, 460.0f, 944.0f, 1000.0f, 44.0f, 22.0f, rgba(8, 12, 18, 185));
+    draw_text(c, font, 22.0f, 960, 974, rgba(210, 222, 235, 230),
               "L1 / R1: Switch Tab   •   D-Pad: Navigate   •   X: Select / Change   •   O: Save & Back", 1);
 }
 
@@ -1702,14 +2115,30 @@ static uint32_t g_home_anim_tick;
 
 static void render_screen(uint32_t *pixels, const SpflFont *font, int in_settings,
                           int selected, int set_tab, int set_row, const SpflConfig *cfg,
-                          const SpflSiderState *sider, const char *game_dir,
+                          const SpflSiderState *sider, const char game_dirs[GAME_COUNT][SPFL_PATH],
                           const char *status_msg, const char *tool_msg, int busy)
 {
-    SpflCanvas c = { pixels, 1920, 1080, 1920 };
-    draw_background(&c);
-    if (!in_settings) draw_bg_live_fx(&c, (float)g_home_anim_tick * 0.032f);
-    if (in_settings) render_settings(&c, font, set_tab, set_row, cfg, sider, game_dir, tool_msg);
-    else             render_home(&c, font, selected, cfg, game_dir, status_msg, busy);
+    int g = (cfg->active_game == GAME_PES21) ? GAME_PES21 : GAME_FL27;
+    SpflCanvas c = { pixels, 1920, 1080, 1920, 0 };
+    draw_background(&c, g);
+    if (!in_settings) {
+        draw_bg_live_fx(&c, (float)g_home_anim_tick * 0.032f, g);
+        if (g_ui_overlay) {
+            if (!g_ui_overlay_valid) {
+                memset(g_ui_overlay, 0, (size_t)1920 * 1080 * 4);
+                SpflCanvas ov = { g_ui_overlay, 1920, 1080, 1920, 1 };
+                render_home(&ov, font, selected, cfg, game_dirs, status_msg, busy);
+                g_ui_overlay_valid = 1;
+            }
+            /* Composite only the top header+title band and bottom cards+status band (< 0.8 ms total!) */
+            composite_overlay(pixels, g_ui_overlay, 10, 360);
+            composite_overlay(pixels, g_ui_overlay, 690, 1030);
+        } else {
+            render_home(&c, font, selected, cfg, game_dirs, status_msg, busy);
+        }
+    } else {
+        render_settings(&c, font, set_tab, set_row, cfg, sider, game_dirs[g], tool_msg);
+    }
 }
 
 static void adjust_setting(SpflConfig *cfg, SpflSiderState *sider, int tab, int row, int dir,
@@ -1723,7 +2152,7 @@ static void adjust_setting(SpflConfig *cfg, SpflSiderState *sider, int tab, int 
         case GFX_ROW_REPLAY_FPS: cfg->fps_replay = !cfg->fps_replay; break;
         case GFX_ROW_HDR:        cfg->hdr = !cfg->hdr; break;
         case GFX_ROW_VSYNC:      cfg->vsync = (cfg->vsync + dir + 3) % 3; break;
-        case GFX_ROW_HUD:        cfg->fps_hud = !cfg->fps_hud; break;
+        case GFX_ROW_HUD:        cfg->fps_hud = (cfg->fps_hud + dir + 4) % 4; break;
         case GFX_ROW_AF16:       cfg->af16 = !cfg->af16; break;
         case GFX_ROW_BGM:
             cfg->bgm_mode = !cfg->bgm_mode;
@@ -1736,8 +2165,12 @@ static void adjust_setting(SpflConfig *cfg, SpflSiderState *sider, int tab, int 
         }
     } else if (tab == TAB_ONLINE_SIDER) {
         switch (row) {
-        case ONL_ROW_ONLINE:      cfg->online_mode = (cfg->online_mode + dir + 3) % 3; break;
+        case ONL_ROW_ONLINE:
+            if (cfg->active_game == GAME_PES21) cfg->online_mode = (cfg->online_mode == 0) ? 2 : 0;
+            else cfg->online_mode = (cfg->online_mode + dir + 3) % 3;
+            break;
         case ONL_ROW_UDP_PORT:    cfg->udp_port_idx = (cfg->udp_port_idx + dir + SPFL_UDP_PORT_COUNT) % SPFL_UDP_PORT_COUNT; break;
+        case ONL_ROW_VOICE:       cfg->voice_chat = (cfg->voice_chat + dir + 3) % 3; break;
         case ONL_ROW_SIDER:       cfg->sider_on = !cfg->sider_on; break;
         case ONL_ROW_OVERLAY:     if (sider->loaded) { sider->overlay = !sider->overlay; sider_state_save(game_dir, sider); } break;
         case ONL_ROW_STADIUMS:    if (sider->loaded) { sider->stadiums = !sider->stadiums; sider_state_save(game_dir, sider); } break;
@@ -1760,27 +2193,39 @@ static void present_frame(uint32_t *pixels)
 typedef struct SpflProgCtx {
     uint32_t *pixels;
     const SpflFont *font;
+    int active_game;
 } SpflProgCtx;
 
 static void draw_progress_cb(const char *title, const char *detail, float frac, void *vctx)
 {
     SpflProgCtx *p = (SpflProgCtx *)vctx;
     if (!p || !p->pixels) return;
-    SpflCanvas c = { p->pixels, 1920, 1080, 1920 };
-    draw_background(&c);
-    draw_round_rect(&c, 0.0f, 0.0f, 1920.0f, 1080.0f, 0.0f, rgba(4, 10, 16, 200));
+    SpflTheme th = spfl_get_theme(p->active_game == GAME_PES21);
+    SpflCanvas c = { p->pixels, 1920, 1080, 1920, 0 };
+    draw_background(&c, p->active_game);
+    draw_round_rect(&c, 0.0f, 0.0f, 1920.0f, 1080.0f, 0.0f, th.scrim);
     float bx = 460.0f, by = 400.0f, bw = 1000.0f, bh = 260.0f;
-    draw_shadow(&c, bx, by, bw, bh, 24.0f, 34.0f, rgba(0, 0, 0, 180));
-    draw_round_rect(&c, bx, by, bw, bh, 22.0f, rgba(10, 22, 32, 242));
-    draw_round_frame(&c, bx, by, bw, bh, 22.0f, 2.0f, rgba(45, 230, 145, 220), rgba(70, 175, 255, 220));
+    draw_shadow(&c, bx, by, bw, bh, 24.0f, 36.0f, rgba(0, 0, 0, 185));
+    draw_shadow(&c, bx - 2.0f, by - 2.0f, bw + 4.0f, bh + 4.0f, 26.0f, 24.0f, th.panel_glow);
+    draw_round_rect(&c, bx, by, bw, bh, 22.0f, th.panel_bg);
+    draw_round_frame(&c, bx, by, bw, bh, 22.0f, 2.2f, th.accent_a, th.accent_b);
     draw_text(&c, p->font, 36.0f, 960, (int)(by + 74.0f), rgba(255, 255, 255, 255), title ? title : "Working...", 1);
-    draw_text(&c, p->font, 26.0f, 960, (int)(by + 128.0f), rgba(165, 230, 210, 240), detail ? detail : "", 1);
+    draw_text(&c, p->font, 26.0f, 960, (int)(by + 128.0f), th.hint_col, detail ? detail : "", 1);
     float barx = bx + 80.0f, bary = by + 168.0f, barw = bw - 160.0f, barh = 28.0f;
-    draw_round_rect(&c, barx, bary, barw, barh, 14.0f, rgba(20, 38, 50, 235));
+    draw_round_rect(&c, barx, bary, barw, barh, 14.0f, th.pill_bg);
     if (frac < 0.02f) frac = 0.02f;
     if (frac > 1.0f)  frac = 1.0f;
-    draw_round_rect(&c, barx, bary, barw * frac, barh, 14.0f, rgba(45, 230, 145, 255));
+    draw_round_rect(&c, barx, bary, barw * frac, barh, 14.0f, th.accent_a);
     present_frame(p->pixels);
+}
+
+static int mic_test_ui_cb(const char *title, const char *detail, float level, void *vctx)
+{
+    draw_progress_cb(title, detail, level, vctx);
+    if (g_pad_status == PW_OK && pw_pad_ps5_read(&g_pad) == PW_OK) {
+        if (g_pad.core.previous_buttons & PAD_CIRCLE) return 1;
+    }
+    return 0;
 }
 
 void spfl27_console_run(const char *root, const char *app, void (*play_fn)(const char *id))
@@ -1790,23 +2235,31 @@ void spfl27_console_run(const char *root, const char *app, void (*play_fn)(const
     uint32_t *pixels;
     SpflFont font;
     PwPadPs5Ops pad_ops;
-    SpflConfig cfg;
+    SpflConfig cfgs[GAME_COUNT];
     SpflSiderState sider;
-    char font_path[SPFL_PATH], game_dir[SPFL_PATH], status_msg[256] = "", tool_msg[256] = "";
-    int selected = 0, in_settings = 0, set_tab = 0, set_row = 0, enter = 1;
+    char font_path[SPFL_PATH], game_dirs[GAME_COUNT][SPFL_PATH], status_msg[256] = "", tool_msg[256] = "";
+    int active_game = GAME_FL27, selected = 0, in_settings = 0, set_tab = 0, set_row = 0, enter = 1;
     uint32_t prev_buttons = 0;
 
     if (sceSystemServiceParamGetInt(PARAM_ENTER, &enter)) enter = 1;
-    load_saved_config(root, &cfg);
-    (void)find_game_dir(app, game_dir, sizeof(game_dir));
+    active_game = load_active_game(root);
+    load_saved_config(root, GAME_FL27,  &cfgs[GAME_FL27]);
+    load_saved_config(root, GAME_PES21, &cfgs[GAME_PES21]);
+    (void)find_game_dir_for(GAME_FL27, app, game_dirs[GAME_FL27], SPFL_PATH);
+    (void)find_game_dir_for(GAME_PES21, app, game_dirs[GAME_PES21], SPFL_PATH);
+    /* If saved active_game is missing but the other game is installed, select the installed one */
+    if (!game_dirs[active_game][0]) {
+        int other = 1 - active_game;
+        if (game_dirs[other][0]) active_game = other;
+    }
 
     if (pw_pad_ps5_platform_ops(&pad_ops) == PW_OK)
         g_pad_status = pw_pad_ps5_open(&g_pad, &pad_ops, open_map, 1);
     g_lightbar_mode = -1;
-    spfl_update_lightbar(0, cfg.online_mode);
+    spfl_update_lightbar(0, cfgs[active_game].online_mode, active_game);
 
-    /* Quick Launch: boot straight into FL_2027.exe with zero menu flash (hold L1 to open menu) */
-    if (cfg.quick_launch && game_dir[0]) {
+    /* Quick Launch: boot straight into active game with zero menu flash (hold L1 to open menu) */
+    if (cfgs[active_game].quick_launch && game_dirs[active_game][0]) {
         int l1_held = 0;
         for (int i = 0; i < 16; i++) {
             if (g_pad_status == PW_OK && pw_pad_ps5_read(&g_pad) == PW_OK) {
@@ -1818,14 +2271,15 @@ void spfl27_console_run(const char *root, const char *app, void (*play_fn)(const
             snprintf(status_msg, sizeof(status_msg), "Launcher opened (L1 held)");
         } else {
             char err[256] = "";
-            if (prepare_for_play(root, app, game_dir, &cfg, err, sizeof(err)) == 0) {
+            if (prepare_for_play(root, app, game_dirs[active_game], &cfgs[active_game], err, sizeof(err)) == 0) {
                 if (g_pad_status == PW_OK) pw_pad_ps5_close(&g_pad);
                 g_pad_status = PW_ERR_STATE;
                 play_fn(SPFL_PLAY_ID);
                 /* Returned only if launch failed -> reopen pad and fall through to launcher */
                 if (pw_pad_ps5_platform_ops(&pad_ops) == PW_OK)
                     g_pad_status = pw_pad_ps5_open(&g_pad, &pad_ops, open_map, 1);
-                snprintf(status_msg, sizeof(status_msg), "Failed to launch FL_2027.exe");
+                snprintf(status_msg, sizeof(status_msg), "Failed to launch %s",
+                         active_game == GAME_PES21 ? "PES2021.exe" : "FL_2027.exe");
             } else {
                 snprintf(status_msg, sizeof(status_msg), "%s", err);
             }
@@ -1833,7 +2287,7 @@ void spfl27_console_run(const char *root, const char *app, void (*play_fn)(const
     }
 
     load_launcher_bg(app);
-    bgm_apply_mode(app, cfg.bgm_mode);
+    bgm_apply_mode(app, cfgs[active_game].bgm_mode);
     snprintf(font_path, sizeof(font_path), "%s/runtime/font.ttf", app);
     font_load(&font, font_path);
 
@@ -1849,14 +2303,15 @@ void spfl27_console_run(const char *root, const char *app, void (*play_fn)(const
         return;
     }
 
-    sider_state_load(game_dir, &sider);
+    sider_state_load(game_dirs[active_game], &sider);
     g_lightbar_mode = -1;
-    spfl_update_lightbar(in_settings, cfg.online_mode);
-    render_screen(pixels, &font, in_settings, selected, set_tab, set_row, &cfg, &sider, game_dir, status_msg, tool_msg, 0);
+    spfl_update_lightbar(in_settings, cfgs[active_game].online_mode, active_game);
+    render_screen(pixels, &font, in_settings, selected, set_tab, set_row, &cfgs[active_game], &sider, game_dirs, status_msg, tool_msg, 0);
     present_frame(pixels);
 
     for (;;) {
-        spfl_update_lightbar(in_settings, cfg.online_mode);
+        SpflConfig *cur_cfg = &cfgs[active_game];
+        spfl_update_lightbar(in_settings, cur_cfg->online_mode, active_game);
         uint32_t cur = 0;
         if (g_pad_status == PW_OK && pw_pad_ps5_read(&g_pad) == PW_OK) {
             cur = g_pad.core.previous_buttons;
@@ -1871,18 +2326,19 @@ void spfl27_console_run(const char *root, const char *app, void (*play_fn)(const
         uint32_t accept = (enter == 0) ? PAD_CIRCLE : PAD_CROSS;
         uint32_t back   = (enter == 0) ? PAD_CROSS  : PAD_CIRCLE;
         int dirty = 0;
+        char *cur_game_dir = game_dirs[active_game];
 
         if (in_settings) {
             int rcount = tab_row_count(set_tab);
             if (pressed & PAD_L1) {
                 set_tab = (set_tab + TAB_COUNT - 1) % TAB_COUNT;
                 set_row = 0;
-                if (set_tab == TAB_ONLINE_SIDER) sider_state_load(game_dir, &sider);
+                if (set_tab == TAB_ONLINE_SIDER) sider_state_load(cur_game_dir, &sider);
                 dirty = 1;
             } else if (pressed & PAD_R1) {
                 set_tab = (set_tab + 1) % TAB_COUNT;
                 set_row = 0;
-                if (set_tab == TAB_ONLINE_SIDER) sider_state_load(game_dir, &sider);
+                if (set_tab == TAB_ONLINE_SIDER) sider_state_load(cur_game_dir, &sider);
                 dirty = 1;
             } else if (pressed & PAD_UP) {
                 set_row = (set_row + rcount - 1) % rcount;
@@ -1891,47 +2347,74 @@ void spfl27_console_run(const char *root, const char *app, void (*play_fn)(const
                 set_row = (set_row + 1) % rcount;
                 dirty = 1;
             } else if (set_tab == TAB_TOOLS && (pressed & accept)) {
-                SpflProgCtx pctx = { pixels, &font };
+                SpflProgCtx pctx = { pixels, &font, active_game };
+                int is_pes21 = (active_game == GAME_PES21);
                 if (set_row == TOOL_ROW_BACKUP)
-                    (void)tool_backup_saves(root, tool_msg, sizeof(tool_msg), draw_progress_cb, &pctx);
+                    (void)tool_backup_saves(root, is_pes21, tool_msg, sizeof(tool_msg), draw_progress_cb, &pctx);
                 else if (set_row == TOOL_ROW_RESTORE)
-                    (void)tool_restore_saves(root, tool_msg, sizeof(tool_msg), draw_progress_cb, &pctx);
+                    (void)tool_restore_saves(root, is_pes21, tool_msg, sizeof(tool_msg), draw_progress_cb, &pctx);
                 else if (set_row == TOOL_ROW_PATCHES)
-                    (void)tool_install_patches(root, game_dir, tool_msg, sizeof(tool_msg), draw_progress_cb, &pctx);
+                    (void)tool_install_patches(root, is_pes21, cur_game_dir, tool_msg, sizeof(tool_msg), draw_progress_cb, &pctx);
                 else if (set_row == TOOL_ROW_GAMEPLAY)
-                    (void)tool_switch_gameplay(game_dir, tool_msg, sizeof(tool_msg));
+                    (void)tool_switch_gameplay(is_pes21, cur_game_dir, tool_msg, sizeof(tool_msg));
                 else if (set_row == TOOL_ROW_COPY_SSD) {
-                    (void)tool_copy_to_ssd(root, game_dir, sizeof(game_dir), tool_msg, sizeof(tool_msg), draw_progress_cb, &pctx);
-                    sider_state_load(game_dir, &sider);
+                    (void)tool_copy_to_ssd(root, is_pes21, cur_game_dir, SPFL_PATH,
+                                           tool_msg, sizeof(tool_msg), draw_progress_cb, &pctx);
+                    sider_state_load(cur_game_dir, &sider);
+                } else if (set_row == TOOL_ROW_VOICE_TEST) {
+                    bgm_stop();
+                    (void)spfl_voice_run_mic_test(mic_test_ui_cb, &pctx, tool_msg, sizeof(tool_msg));
+                    bgm_apply_mode(app, cur_cfg->bgm_mode);
+                    prev_buttons = (g_pad_status == PW_OK && pw_pad_ps5_read(&g_pad) == PW_OK)
+                                       ? g_pad.core.previous_buttons : 0;
                 }
                 dirty = 1;
             } else if (set_tab != TAB_TOOLS && (pressed & (PAD_RIGHT | accept))) {
-                adjust_setting(&cfg, &sider, set_tab, set_row, +1, app, game_dir);
-                save_config_files(root, app, &cfg);
+                adjust_setting(cur_cfg, &sider, set_tab, set_row, +1, app, cur_game_dir);
+                if (set_tab == TAB_DISPLAY && set_row == GFX_ROW_BGM)
+                    cfgs[1 - active_game].bgm_mode = cur_cfg->bgm_mode;
+                save_config_files(root, app, cur_cfg);
                 dirty = 1;
             } else if (set_tab != TAB_TOOLS && (pressed & PAD_LEFT)) {
-                adjust_setting(&cfg, &sider, set_tab, set_row, -1, app, game_dir);
-                save_config_files(root, app, &cfg);
+                adjust_setting(cur_cfg, &sider, set_tab, set_row, -1, app, cur_game_dir);
+                if (set_tab == TAB_DISPLAY && set_row == GFX_ROW_BGM)
+                    cfgs[1 - active_game].bgm_mode = cur_cfg->bgm_mode;
+                save_config_files(root, app, cur_cfg);
                 dirty = 1;
             } else if (pressed & back) {
-                save_config_files(root, app, &cfg);
+                save_config_files(root, app, cur_cfg);
                 in_settings = 0;
-                snprintf(status_msg, sizeof(status_msg), "Settings saved");
+                snprintf(status_msg, sizeof(status_msg), "%s settings saved",
+                         active_game == GAME_PES21 ? "PES 2021" : "FL 27");
                 dirty = 1;
             }
         } else {
             if (pressed & (PAD_LEFT | PAD_RIGHT)) { selected = 1 - selected; status_msg[0] = 0; dirty = 1; }
             if (pressed & (PAD_L1 | PAD_R1)) {
-                int tr = bgm_skip_track((pressed & PAD_R1) ? +1 : -1);
+                active_game = (pressed & PAD_R1)
+                    ? ((active_game + 1) % GAME_COUNT)
+                    : ((active_game + GAME_COUNT - 1) % GAME_COUNT);
+                cur_cfg = &cfgs[active_game];
+                cur_game_dir = game_dirs[active_game];
+                sider_state_load(cur_game_dir, &sider);
+                save_active_game(root, active_game);
+                status_msg[0] = 0;
+                dirty = 1;
+            }
+            if (pressed & PAD_SQUARE) {
+                int tr = bgm_skip_track(+1);
                 if (tr > 0) {
-                    snprintf(status_msg, sizeof(status_msg), "Launcher Music: Track %d / %d  (L1/R1 to switch)", tr, g_bgm_count);
+                    snprintf(status_msg, sizeof(status_msg), "Music: Track %d / %d", tr, g_bgm_count);
                     dirty = 1;
                 }
             }
             if (pressed & PAD_TRIANGLE) {
-                (void)find_game_dir(app, game_dir, sizeof(game_dir));
-                sider_state_load(game_dir, &sider);
-                status_msg[0] = 0;
+                (void)find_game_dir_for(GAME_FL27, app, game_dirs[GAME_FL27], SPFL_PATH);
+                (void)find_game_dir_for(GAME_PES21, app, game_dirs[GAME_PES21], SPFL_PATH);
+                sider_state_load(cur_game_dir, &sider);
+                snprintf(status_msg, sizeof(status_msg), "Rescanned storage  •  FL 27: %s  •  PES 2021: %s",
+                         game_dirs[GAME_FL27][0] ? "OK" : "Missing",
+                         game_dirs[GAME_PES21][0] ? "OK" : "Missing");
                 dirty = 1;
             }
             if (pressed & back) {
@@ -1944,25 +2427,34 @@ void spfl27_console_run(const char *root, const char *app, void (*play_fn)(const
             }
             if (pressed & accept) {
                 if (selected == 1) {
-                    sider_state_load(game_dir, &sider);
+                    sider_state_load(cur_game_dir, &sider);
                     tool_msg[0] = 0;
                     in_settings = 1;
                     dirty = 1;
                 } else {
-                    if (!game_dir[0]) (void)find_game_dir(app, game_dir, sizeof(game_dir));
-                    if (!game_dir[0]) {
+                    int is_pes21 = (active_game == GAME_PES21);
+                    if (!cur_game_dir[0]) (void)find_game_dir_for(active_game, app, cur_game_dir, SPFL_PATH);
+                    if (!cur_game_dir[0]) {
                         snprintf(status_msg, sizeof(status_msg),
-                                 "FL_2027.exe not found - connect USB with \"SP Football Life 2027\"");
+                                 is_pes21 ? "PES2021.exe not found - connect USB with \"eFootball PES 2021\""
+                                          : "FL_2027.exe not found - connect USB with \"SP Football Life 2027\"");
                         dirty = 1;
                     } else {
-                        snprintf(status_msg, sizeof(status_msg),
-                                 cfg.online_mode == 2 ? "Starting SP FL 27 (PESBUL Online)..."
-                                 : (cfg.online_mode == 1 ? "Starting SP FL 27 (NOBK Online)..." : "Starting SP Football Life 2027..."));
-                        render_screen(pixels, &font, 0, selected, set_tab, set_row, &cfg, &sider, game_dir, status_msg, tool_msg, 1);
+                        if (is_pes21) {
+                            snprintf(status_msg, sizeof(status_msg),
+                                     cur_cfg->online_mode > 0 ? "Starting eFootball PES 2021 (Online)..."
+                                                              : "Starting eFootball PES 2021...");
+                        } else {
+                            snprintf(status_msg, sizeof(status_msg),
+                                     cur_cfg->online_mode == 2 ? "Starting Football Life 2027 (PESBUL Online)..."
+                                     : (cur_cfg->online_mode == 1 ? "Starting Football Life 2027 (NOBK Online)..." : "Starting Football Life 2027..."));
+                        }
+                        g_ui_overlay_valid = 0;
+                        render_screen(pixels, &font, 0, selected, set_tab, set_row, cur_cfg, &sider, game_dirs, status_msg, tool_msg, 1);
                         present_frame(pixels);
 
                         char err[256] = "";
-                        if (prepare_for_play(root, app, game_dir, &cfg, err, sizeof(err)) == 0) {
+                        if (prepare_for_play(root, app, cur_game_dir, cur_cfg, err, sizeof(err)) == 0) {
                             bgm_stop();
                             if (g_pad_status == PW_OK) pw_pad_ps5_close(&g_pad);
                             if (g_video_status == PW_OK) pw_videoout_ps5_close(&g_video);
@@ -1971,13 +2463,14 @@ void spfl27_console_run(const char *root, const char *app, void (*play_fn)(const
                             play_fn(SPFL_PLAY_ID);
                             /* Returned only if launch failed */
                             load_launcher_bg(app);
-                            bgm_apply_mode(app, cfg.bgm_mode);
+                            bgm_apply_mode(app, cur_cfg->bgm_mode);
                             g_video_status = pw_videoout_ps5_open(&g_video);
                             if (pw_pad_ps5_platform_ops(&pad_ops) == PW_OK)
                                 g_pad_status = pw_pad_ps5_open(&g_pad, &pad_ops, open_map, 1);
                             g_lightbar_mode = -1;
-                            spfl_update_lightbar(in_settings, cfg.online_mode);
-                            snprintf(status_msg, sizeof(status_msg), "Failed to launch FL_2027.exe");
+                            spfl_update_lightbar(in_settings, cur_cfg->online_mode, active_game);
+                            snprintf(status_msg, sizeof(status_msg), "Failed to launch %s",
+                                     is_pes21 ? "PES2021.exe" : "FL_2027.exe");
                             dirty = 1;
                         } else {
                             snprintf(status_msg, sizeof(status_msg), "%s", err);
@@ -1988,6 +2481,8 @@ void spfl27_console_run(const char *root, const char *app, void (*play_fn)(const
             }
         }
 
+        if (dirty) g_ui_overlay_valid = 0;
+
         static uint32_t loop_cnt = 0;
         loop_cnt++;
         if (!in_settings && (loop_cnt & 1u) == 0) {
@@ -1995,7 +2490,7 @@ void spfl27_console_run(const char *root, const char *app, void (*play_fn)(const
             dirty = 1;
         }
         if (dirty) {
-            render_screen(pixels, &font, in_settings, selected, set_tab, set_row, &cfg, &sider, game_dir, status_msg, tool_msg, 0);
+            render_screen(pixels, &font, in_settings, selected, set_tab, set_row, cur_cfg, &sider, game_dirs, status_msg, tool_msg, 0);
             present_frame(pixels);
         }
         usleep(16000);

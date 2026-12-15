@@ -22,6 +22,8 @@
  *          OPTIONS (Start): Enter (Confirm search)
  */
 #define WIN32_LEAN_AND_MEAN
+#include <winsock2.h>
+#include <ws2tcpip.h>
 #include <windows.h>
 #include <dwrite.h>
 #include "spfl_hud.h"
@@ -134,6 +136,149 @@ typedef DWORD (WINAPI *PFN_XInputGetState)(DWORD, MY_XINPUT_STATE *);
 #define BTN_Y          0x8000
 
 static WCHAR g_sider_path[MAX_PATH];
+
+/* ---- Built-in PESBUL 2021 DNS Redirect Hook (for eFootball PES 2021 on PS5) ----
+ * Mirrors PESBUL_2021_Server_Connector.bat's hosts entries in-process without needing
+ * a writable PS5 /etc/hosts. Active only when SPFL_PESBUL_PES21=1. */
+static char  g_pesbul_ip_a[64] = "151.247.209.104";
+static WCHAR g_pesbul_ip_w[64] = L"151.247.209.104";
+static int   g_pesbul_enabled  = 0;
+
+typedef int (WSAAPI *PFN_getaddrinfo)(PCSTR, PCSTR, const ADDRINFOA *, PADDRINFOA *);
+typedef int (WSAAPI *PFN_GetAddrInfoW)(PCWSTR, PCWSTR, const ADDRINFOW *, PADDRINFOW *);
+typedef struct hostent *(WSAAPI *PFN_gethostbyname)(const char *);
+typedef int (WSAAPI *PFN_connect)(SOCKET, const struct sockaddr *, int);
+
+static PFN_getaddrinfo   g_real_getaddrinfo   = NULL;
+static PFN_GetAddrInfoW  g_real_GetAddrInfoW  = NULL;
+static PFN_gethostbyname g_real_gethostbyname = NULL;
+static PFN_connect       g_real_connect       = NULL;
+static int               g_voice_room_hook    = 0;
+
+static int pesbul_is_konami_host_a(const char *host)
+{
+    if (!host || !host[0]) return 0;
+    size_t len = strlen(host);
+    /* Match konami.net or any *.konami.net subdomain */
+    if (len == 10 && _stricmp(host, "konami.net") == 0) return 1;
+    if (len > 11 && _stricmp(host + len - 11, ".konami.net") == 0) return 1;
+    return 0;
+}
+
+static int pesbul_is_konami_host_w(const WCHAR *host)
+{
+    if (!host || !host[0]) return 0;
+    size_t len = wcslen(host);
+    if (len == 10 && _wcsicmp(host, L"konami.net") == 0) return 1;
+    if (len > 11 && _wcsicmp(host + len - 11, L".konami.net") == 0) return 1;
+    return 0;
+}
+
+static int WSAAPI hook_getaddrinfo(PCSTR node, PCSTR svc, const ADDRINFOA *hints, PADDRINFOA *res)
+{
+    if (g_pesbul_enabled && pesbul_is_konami_host_a(node)) node = g_pesbul_ip_a;
+    return g_real_getaddrinfo ? g_real_getaddrinfo(node, svc, hints, res) : WSAHOST_NOT_FOUND;
+}
+
+static int WSAAPI hook_GetAddrInfoW(PCWSTR node, PCWSTR svc, const ADDRINFOW *hints, PADDRINFOW *res)
+{
+    if (g_pesbul_enabled && pesbul_is_konami_host_w(node)) node = g_pesbul_ip_w;
+    return g_real_GetAddrInfoW ? g_real_GetAddrInfoW(node, svc, hints, res) : WSAHOST_NOT_FOUND;
+}
+
+static struct hostent *WSAAPI hook_gethostbyname(const char *name)
+{
+    if (g_pesbul_enabled && pesbul_is_konami_host_a(name)) name = g_pesbul_ip_a;
+    return g_real_gethostbyname ? g_real_gethostbyname(name) : NULL;
+}
+
+static int WSAAPI hook_connect(SOCKET s, const struct sockaddr *name, int namelen)
+{
+    if (g_voice_room_hook && name && name->sa_family == AF_INET) {
+        unsigned short port = ntohs(((const struct sockaddr_in *)name)->sin_port);
+        if (port == 5001 || port == 10001) {
+            spfl_hud_voice_shm_t *vp = hud_ensure_voice_shm();
+            if (vp && vp->enabled && vp->voice_mode == 2) vp->room_active = 1u;
+        }
+    }
+    return g_real_connect ? g_real_connect(s, name, namelen) : SOCKET_ERROR;
+}
+
+static void pesbul_patch_iat_module(HMODULE mod)
+{
+    if (!mod) return;
+    BYTE *base = (BYTE *)mod;
+    IMAGE_DOS_HEADER *dos = (IMAGE_DOS_HEADER *)base;
+    if (dos->e_magic != IMAGE_DOS_SIGNATURE) return;
+    IMAGE_NT_HEADERS *nt = (IMAGE_NT_HEADERS *)(base + dos->e_lfanew);
+    if (nt->Signature != IMAGE_NT_SIGNATURE) return;
+    DWORD rva = nt->OptionalHeader.DataDirectory[IMAGE_DIRECTORY_ENTRY_IMPORT].VirtualAddress;
+    if (!rva) return;
+
+    IMAGE_IMPORT_DESCRIPTOR *imp = (IMAGE_IMPORT_DESCRIPTOR *)(base + rva);
+    for (; imp->Name; imp++) {
+        const char *dll = (const char *)(base + imp->Name);
+        if (_stricmp(dll, "ws2_32.dll") != 0 && _stricmp(dll, "wsock32.dll") != 0) continue;
+        IMAGE_THUNK_DATA *orig = (IMAGE_THUNK_DATA *)(base + (imp->OriginalFirstThunk ? imp->OriginalFirstThunk : imp->FirstThunk));
+        IMAGE_THUNK_DATA *iat  = (IMAGE_THUNK_DATA *)(base + imp->FirstThunk);
+        for (; orig->u1.AddressOfData; orig++, iat++) {
+            void *replacement = NULL;
+            if (!IMAGE_SNAP_BY_ORDINAL(orig->u1.Ordinal)) {
+                IMAGE_IMPORT_BY_NAME *ibn = (IMAGE_IMPORT_BY_NAME *)(base + orig->u1.AddressOfData);
+                const char *fn = (const char *)ibn->Name;
+                if (g_pesbul_enabled && strcmp(fn, "getaddrinfo") == 0)        replacement = (void *)hook_getaddrinfo;
+                else if (g_pesbul_enabled && strcmp(fn, "GetAddrInfoW") == 0)  replacement = (void *)hook_GetAddrInfoW;
+                else if (g_pesbul_enabled && strcmp(fn, "gethostbyname") == 0) replacement = (void *)hook_gethostbyname;
+                else if (g_voice_room_hook && strcmp(fn, "connect") == 0)      replacement = (void *)hook_connect;
+            } else {
+                WORD ord = (WORD)IMAGE_ORDINAL(orig->u1.Ordinal);
+                if (g_pesbul_enabled && ord == 52)      replacement = (void *)hook_gethostbyname;
+                else if (g_voice_room_hook && ord == 4) replacement = (void *)hook_connect;
+            }
+            if (replacement && (void *)iat->u1.Function != replacement) {
+                DWORD old_prot = 0;
+                if (VirtualProtect(&iat->u1.Function, sizeof(void *), PAGE_READWRITE, &old_prot)) {
+                    iat->u1.Function = (ULONG_PTR)replacement;
+                    VirtualProtect(&iat->u1.Function, sizeof(void *), old_prot, &old_prot);
+                }
+            }
+        }
+    }
+}
+
+static void pesbul_install_dns_hooks(int is_pes21)
+{
+    char env[16] = {0}, vc[16] = {0};
+    int want_dns   = (is_pes21 && GetEnvironmentVariableA("SPFL_PESBUL_PES21", env, sizeof(env)) > 0 && env[0] == '1');
+    int want_vroom = (GetEnvironmentVariableA("SPFL_VOICE_CHAT", vc, sizeof(vc)) > 0 && vc[0] == '2');
+    if (!want_dns && !want_vroom) return;
+
+    if (want_dns) {
+        char ip[64] = {0};
+        if (GetEnvironmentVariableA("SPFL_PESBUL_IP", ip, sizeof(ip)) > 0 && ip[0]) {
+            lstrcpynA(g_pesbul_ip_a, ip, (int)sizeof(g_pesbul_ip_a));
+            for (int i = 0; i < 63 && g_pesbul_ip_a[i]; i++) {
+                g_pesbul_ip_w[i] = (WCHAR)(unsigned char)g_pesbul_ip_a[i];
+                g_pesbul_ip_w[i + 1] = 0;
+            }
+        }
+        g_pesbul_enabled = 1;
+    }
+    if (want_vroom) g_voice_room_hook = 1;
+
+    HMODULE ws2 = LoadLibraryW(L"ws2_32.dll");
+    if (ws2) {
+        if (!g_real_getaddrinfo)   g_real_getaddrinfo   = (PFN_getaddrinfo)GetProcAddress(ws2, "getaddrinfo");
+        if (!g_real_GetAddrInfoW)  g_real_GetAddrInfoW  = (PFN_GetAddrInfoW)GetProcAddress(ws2, "GetAddrInfoW");
+        if (!g_real_gethostbyname) g_real_gethostbyname = (PFN_gethostbyname)GetProcAddress(ws2, "gethostbyname");
+        if (!g_real_connect)       g_real_connect       = (PFN_connect)GetProcAddress(ws2, "connect");
+    }
+    pesbul_patch_iat_module(GetModuleHandleW(NULL));
+    if (want_dns) {
+        pesbul_patch_iat_module(GetModuleHandleW(L"winhttp.dll"));
+        pesbul_patch_iat_module(GetModuleHandleW(L"wininet.dll"));
+    }
+}
 
 /* ---- Live Sider Overlay Prompt Translator (Keyboard -> PS5 DualSense) ---- */
 typedef HRESULT (WINAPI *PFN_DWriteCreateFactory)(DWRITE_FACTORY_TYPE, REFIID, IUnknown **);
@@ -391,6 +536,14 @@ static DWORD WINAPI sider_loader_thread(LPVOID unused)
         Sleep(200);
     }
 
+    if (g_pesbul_enabled || g_voice_room_hook) {
+        pesbul_patch_iat_module(GetModuleHandleW(NULL));
+        if (g_pesbul_enabled) {
+            pesbul_patch_iat_module(GetModuleHandleW(L"winhttp.dll"));
+            pesbul_patch_iat_module(GetModuleHandleW(L"wininet.dll"));
+        }
+    }
+
     /* Install luxury Glassmorphism FPS + Online Ping HUD if SPFL_FPS_HUD=1 */
     spfl_install_hud_hook();
 
@@ -440,6 +593,13 @@ static DWORD WINAPI sider_loader_thread(LPVOID unused)
             WORD edge = (WORD)(cur & ~prev_btns);
             WORD rel  = (WORD)(prev_btns & ~cur);
             BOOL combo = ((cur & (BTN_L3 | BTN_R3)) == (BTN_L3 | BTN_R3));
+            BOOL voice_combo = (!overlay_open && !combo && ((cur & (BTN_LB | BTN_R3)) == (BTN_LB | BTN_R3)));
+            static BOOL prev_voice_combo = FALSE;
+            if (voice_combo && !prev_voice_combo) {
+                spfl_hud_toggle_voice_room();
+                combo_used = TRUE;
+            }
+            prev_voice_combo = voice_combo;
             BOOL l2 = (st.Gamepad.bLeftTrigger > 120);
             BOOL r2 = (st.Gamepad.bRightTrigger > 120);
             BOOL dl = (cur & BTN_DPAD_LEFT) != 0;
@@ -542,16 +702,27 @@ static void schedule_sider_load(void)
     WCHAR *slash = wcsrchr(exe, L'\\');
     if (!slash) return;
     if (_wcsicmp(slash + 1, L"FL_2027.exe") != 0 &&
-        _wcsicmp(slash + 1, L"FL_2027_Online.exe") != 0) return;
+        _wcsicmp(slash + 1, L"FL_2027_Online.exe") != 0 &&
+        _wcsicmp(slash + 1, L"PES2021.exe") != 0) return;
 
     size_t dir_len = (size_t)(slash - exe);
     if (dir_len + 24 >= MAX_PATH) return;
     wmemcpy(g_sider_path, exe, dir_len);
     wcscpy(g_sider_path + dir_len, L"\\SiderAddons\\sider.dll");
+    if (GetFileAttributesW(g_sider_path) == INVALID_FILE_ATTRIBUTES) {
+        wmemcpy(g_sider_path, exe, dir_len);
+        wcscpy(g_sider_path + dir_len, L"\\sider\\sider.dll");
+    }
+    if (GetFileAttributesW(g_sider_path) == INVALID_FILE_ATTRIBUTES) {
+        wmemcpy(g_sider_path, exe, dir_len);
+        wcscpy(g_sider_path + dir_len, L"\\sider.dll");
+    }
+
+    pesbul_install_dns_hooks(_wcsicmp(slash + 1, L"PES2021.exe") == 0);
 
     char hud_env[16] = {0};
-    BOOL want_hud = (GetEnvironmentVariableA("SPFL_FPS_HUD", hud_env, sizeof(hud_env)) > 0 && hud_env[0] == '1');
-    if (want_hud || GetFileAttributesW(g_sider_path) != INVALID_FILE_ATTRIBUTES) {
+    BOOL want_hud = (GetEnvironmentVariableA("SPFL_FPS_HUD", hud_env, sizeof(hud_env)) > 0 && hud_env[0] >= '1' && hud_env[0] <= '3');
+    if (want_hud || g_pesbul_enabled || g_voice_room_hook || GetFileAttributesW(g_sider_path) != INVALID_FILE_ATTRIBUTES) {
         HANDLE h = CreateThread(NULL, 0, sider_loader_thread, NULL, 0, NULL);
         if (h) CloseHandle(h);
     }
