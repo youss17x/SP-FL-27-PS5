@@ -2,7 +2,7 @@
   <img src="assets/icon0.png" width="150" alt="FL 27 & PES 21">
 </p>
 
-<h1 align="center">FL 27 &amp; PES 21 — PS5 Dual-Game Hub</h1>
+<h1 align="center">FL 27 &amp; PES 21 — PS5 Port</h1>
 
 <p align="center">
   <a href="https://ko-fi.com/youss17x">
@@ -10,13 +10,13 @@
   </a>
 </p>
 
-**FL 27 & PES 21** (`PPSA27027`) lets you play **both** *SP Football Life 2027* and *eFootball PES 2021* (PC versions) on a jailbroken **PlayStation 5**, using your own copies of the games. It installs as a single native PS5 Home screen tile (**FL 27 & PES 21**, title ID `PPSA27027`) with **true 4K BC7** Home screen artwork (`pic0.dds` / `pic1.dds`), looping Home screen music (`snd0.at9`), per-game luxury animated themes & boot splashes, built-in **Sider 7**, **DualSense** controls, **Online multiplayer** (**NOBK Online** & **PESBUL Online**), and **built-in Dual-Icon P2P Voice Chat**!
+**FL 27 & PES 21** (`PPSA27027`) brings both *SP Football Life 2027* and *eFootball PES 2021* to a jailbroken **PlayStation 5** as a native PS5 Home screen app — complete with 4K artwork, looping Home screen music, built-in **Sider 7**, full **DualSense** controls, **Online multiplayer** (**NOBK Online** & **PESBUL Online**), and **built-in Voice Chat**.
 
 > 📖 **New here or getting an error?** Read the **[Complete Setup & FAQ Guide (GUIDE.md)](GUIDE.md)**!
 
-It runs both PC games on PS5 with [prospero-win](https://github.com/mpereiraesaa/prospero-win) (Wine + DXVK + RADV) inside its own isolated data folder (`/data/spfl27`), keeping full backward compatibility with all existing `v1.1.x` saves and game installations.
+Powered by [prospero-win](https://github.com/mpereiraesaa/prospero-win), with all saves and settings isolated in `/data/spfl27` and fully compatible with existing `v1.1.x` installations.
 
-**Disclaimer:** **You need your own copies of the games. This project does not include any game files.** The repository and release archive contain only launcher code, build scripts, compatibility shims, original custom artwork, and open-source libraries built from source. This is an independent, unofficial community project and is not affiliated with, endorsed by, or connected to Konami, SmokePatch, or Sony Interactive Entertainment. All trademarks belong to their respective owners.
+**Disclaimer:** **You need your own copies of the games. No game files are included.** This is an independent, unofficial community project and is not affiliated with Konami, SmokePatch, or Sony Interactive Entertainment.
 
 ---
 
