@@ -2,7 +2,7 @@
   <img src="assets/icon0.png" width="150" alt="FL 27 & PES 21">
 </p>
 
-<h1 align="center">FL 27 &amp; PES 21 — PS5 Standalone Dual-Game Hub</h1>
+<h1 align="center">FL 27 &amp; PES 21 — PS5 Dual-Game Hub</h1>
 
 <p align="center">
   <a href="https://ko-fi.com/youss17x">
