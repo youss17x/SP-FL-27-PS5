@@ -23,27 +23,20 @@ It runs both PC games on PS5 with [prospero-win](https://github.com/mpereiraesaa
 ## What's New in v1.2.0
 
 - **Dual-Game PS5 Hub (`FOOTBALL LIFE 2027` ↔ `eFOOTBALL PES 2021`):**
-  - Switch seamlessly between **SP Football Life 2027** and **eFootball PES 2021** with **`L1 / R1`** from the top frosted-glass switcher bar.
-  - **100% Independent Per-Game Settings & Storage:** Separate configs (`settings.cfg` / `settings_pes21.cfg`), separate `settings.dat` paths (`SPGAME` / `KONAMI`), separate USB Backup folders (`SPFL27_BACKUP` / `PES21_BACKUP`), and separate USB Patch folders (`SPFL27_PATCHES` / `PES21_PATCHES`).
-  - **Per-Game Luxury Themes & Animated Boot Splashes:**
-    - *Football Life 2027*: Deep Sapphire-Emerald glass UI + animated cyan-emerald boot splash.
-    - *eFootball PES 2021*: Deep Royal Gold-Crimson glass UI + animated 24K gold-crimson boot splash.
-  - **Upgraded PS5 Home Screen Identity:** Diagonal split `FL 27 / PES 21` icon (`icon0.png`), true 4K `3840×2160` BC7 night stadium artwork with pearl-white match ball (`pic1.dds` / `pic0.dds`), clean splash (`splash.png`), and **seamless looping Home screen music** (`snd0.at9` with RIFF `smpl` loop metadata).
-- **Built-in P2P Voice Chat (`DualSense Mic` & `3.5mm / USB Headset`):**
-  - Native PS5 `libSceAudioIn` + 16 kHz IMA ADPCM P2P voice engine (UDP `27027`) with automatic UPnP port mapping, NAT hole-punching, and **Match-Only Auto-Disconnect** (automatically disconnects 10s after a match ends).
-  - **3 Settings Modes (`SETTINGS` → `ONLINE & SIDER` → `Voice Chat`):**
-    - **`OFF`** — Completely disabled.
-    - **`All Online Matches`** — Automatically activates in every online match (Quick Match, Divisions, Friendly Rooms).
-    - **`Friendly Rooms Only`** — Automatically detects Friendly Match Rooms on **both PESBUL and NOBK** (stays silent in Quick Match / Divisions; optional `L1 + R3` quick mute/toggle anytime).
-  - **Dual-Icon Voice HUD:**
-    - **Your Mic (`🎙️`)**: Slate-white (Ready), Glowing Emerald + Waves (Talking), **Coral-Red + Slash (`\`)** (instant hardware mute detection when DualSense Mute LED or Headset Mute is ON!).
-    - **Opponent Speaker (`🔊`)**: Automatically appears next to your mic when connected to a voice-enabled opponent — White (Ready), Glowing Cyan + Waves (Opponent Talking), Red + Slash (Opponent Muted).
-  - Built-in **`Test Microphone (DualSense / Headset)`** loopback test in **TOOLS & PATCHES**.
-- **Customizable 4-Way In-Game HUD (`FPS & Ping HUD`):**
-  - Choose exactly what you want on screen: **`OFF`**, **`FPS + Ping`**, **`Ping Only`**, or **`FPS Only`**.
-- **Built-in PESBUL 2021 Support & Smarter USB Patch Installer:**
-  - In-process `*.konami.net` DNS redirect in `version_sider.dll` + automatic unique persistent `SteamID` in `CPY.ini` (no `.bat` or writable `/etc/hosts` needed).
-  - USB Patch Installer now supports full **`download/`**, **`Data/`**, **`DpFileList.bin`**, **`PES2021.exe`**, and **`FL_2027.exe`** updates with **Smart Skip** (automatically skips already-installed large `.cpk` files `> 10 MB` with identical size).
+  - Switch seamlessly between **SP Football Life 2027** and **eFootball PES 2021** with **`L1 / R1`** from the launcher header.
+  - **Independent Per-Game Settings & Storage:** Separate settings, saves, USB backup folders (`SPFL27_BACKUP` / `PES21_BACKUP`), and USB patch folders (`SPFL27_PATCHES` / `PES21_PATCHES`).
+  - **Per-Game Luxury Themes & Animated Boot Splashes:** Custom Cyan-Emerald theme for *Football Life 2027* and Royal Gold-Crimson theme for *eFootball PES 2021*.
+  - **Refreshed PS5 Home Identity:** New dual `FL 27 / PES 21` icon, true 4K Home screen artwork, clean splash screen, and seamless looping Home screen music.
+- **Built-in Voice Chat (DualSense Mic & Headsets):**
+  - Works with the DualSense built-in microphone, 3.5mm controller headsets, and USB/wireless headsets, with automatic post-match disconnect.
+  - **3 Modes in Settings:** `OFF`, `All Online Matches`, and **`Friendly Rooms Only`** (automatic room detection on both PESBUL and NOBK, plus optional `L1 + R3` quick toggle).
+  - **Dual-Icon HUD:** Separate live indicators for **Your Mic** (Ready / Talking / Muted) and **Opponent Audio** (Ready / Talking / Muted).
+  - Built-in **Test Microphone (DualSense / Headset)** tool in **TOOLS & PATCHES**.
+- **Customizable 4-Way HUD (`FPS & Ping HUD`):**
+  - Choose **`OFF`**, **`FPS + Ping`**, **`Ping Only`**, or **`FPS Only`**.
+- **Smarter USB Patch & Update Installer:**
+  - Supports full game updates, Data Packs, Option Files, and Sider mods from USB with **Smart Skip** for already-installed `.cpk` files.
+  - Built-in **PESBUL** online server support for both games.
 
 <details>
 <summary><strong>Previous Releases (v1.1.1 &amp; v1.1.0)</strong></summary>
@@ -112,10 +105,10 @@ All runtime data, saves, and settings live cleanly in `/data/spfl27`.
 | Path | What |
 | --- | --- |
 | `spfl27_console.c` | Dual-game PS5 Hub UI (`FL 27 & PES 21`), per-game themed 3-tab Settings, per-game animated Splash Screens, DualSense Lightbar, and `settings.dat` writer |
-| `spfl27_tools.h` | Sider `sider.ini` Mod Manager, NOBK/PESBUL isolation, `sys.ini` & `CPY.ini` ID managers, Save Backup/Restore, Smart-Skip Patch/Update Installer, Gameplay Switcher, and USB-to-SSD copier |
-| `spfl_voice_ps5.h` / `spfl_voice_shm.h` | Native PS5 DualSense/Headset `libSceAudioIn` + 16 kHz IMA ADPCM P2P Voice Chat engine, UPnP port mapper, and auto Friendly Room detector |
-| `spfl_ime_ps5.h` | Native PS5 On-Screen Keyboard (`libSceImeDialog`) with real VK keystroke injection |
-| `sider_loader/` | Custom `version_sider.dll` proxy (`Sider 7` loader, DualSense `L3+R3` controls, 4-way FPS/Ping/Dual-Icon Voice HUD, PESBUL `*.konami.net` DNS redirect) |
+| `spfl27_tools.h` | Sider Mod Manager, Save Backup/Restore, Patch/Update Installer, Gameplay Switcher, and USB-to-SSD copier |
+| `spfl_voice_ps5.h` / `spfl_voice_shm.h` | Native PS5 Voice Chat engine with DualSense/Headset mic support and automatic Friendly Room detection |
+| `spfl_ime_ps5.h` | Native PS5 On-Screen Keyboard (`libSceImeDialog`) |
+| `sider_loader/` | Built-in Sider loader, DualSense overlay controls, and FPS / Ping / Voice HUD |
 | `wine64_main.c` | PS5 native entry point isolated to `/data/spfl27` with Splash Screen & PS5 Keyboard hooks |
 | `build.sh` | Builds and signs `PPSA27027/eboot.bin` with dynamic import verification |
 | `assemble.py` | Patches `lapy.elf` to `PPSA27027`, writes `param.json`, and assembles the app package |
