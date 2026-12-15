@@ -2,6 +2,10 @@
   <img src="assets/icon0.png" width="140" alt="SP FL 27">
 </p>
 
+<p align="center">
+  <a href="https://ko-fi.com/youss17x"><img src="https://img.shields.io/badge/Support%20on%20Ko--fi-FF5E5B?style=for-the-badge&logo=ko-fi&logoColor=white" alt="Support on Ko-fi"></a>
+</p>
+
 **SP FL 27** lets you play the PC version of *SP Football Life 2027* on a jailbroken PlayStation 5, using your own copy of the game. It gets its own native tile on the PS5 Home screen, called **SP FL 27** (title ID `PPSA27027`), complete with 4K Home screen artwork (`pic0.dds` / `pic1.dds`), Home screen music (`snd0.at9`), a live animated PS5 interface & Splash Screen, built-in Sider, DualSense controls, and full Online support (**NOBK Online** & **PESBUL Online**).
 
 > 📖 **New here or getting an error?** Read the **[Complete Setup & FAQ Guide (GUIDE.md)](GUIDE.md)**!
@@ -103,6 +107,12 @@ All runtime data, saves, and settings live cleanly in `/data/spfl27`.
 | `assemble.py` | Patches `lapy.elf` to `PPSA27027`, writes `param.json`, and assembles the app package |
 | `default_settings.dat` | Default `WECF` game settings (`Full Screen`, `60 FPS` In-Game & Replays, `HDR ON`, `1920×1080`) |
 | `assets/` | Original PS5 tile icon (`icon0.png`), Home screen artwork (`pic0.png`), and Splash Screen (`splash.png`) |
+
+## Support the Project
+
+If you enjoy **SP FL 27 PS5** and want to support ongoing development (Online fixes, Voice Chat, Sider features, and future PS5 ports), you can buy me a coffee on Ko-fi:
+
+[![Support on Ko-fi](https://img.shields.io/badge/Support%20on%20Ko--fi-FF5E5B?style=for-the-badge&logo=ko-fi&logoColor=white)](https://ko-fi.com/youss17x)
 
 ## Credits
 
