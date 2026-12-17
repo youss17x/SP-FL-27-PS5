@@ -866,6 +866,41 @@ static int tool_restore_saves(const char *root, int is_pes21, char *msg, size_t 
     return 0;
 }
 
+static void spfl_resolve_save_dir(const char *root, int is_pes21, char *out, size_t sz)
+{
+    if (is_pes21) {
+        char base[768];
+        snprintf(base, sizeof(base),
+                 "%s/prefixes/spfl27/drive_c/users/prospero/Documents/KONAMI/eFootball PES 2021 SEASON UPDATE",
+                 root);
+        char best[768] = "";
+        long long best_mtime = -1;
+        DIR *d = opendir(base);
+        if (d) {
+            struct dirent *e;
+            while ((e = readdir(d)) != NULL) {
+                if (e->d_name[0] < '0' || e->d_name[0] > '9') continue;
+                char cand[1024];
+                struct stat st;
+                snprintf(cand, sizeof(cand), "%s/%s/save", base, e->d_name);
+                if (stat(cand, &st) == 0 && S_ISDIR(st.st_mode)) {
+                    if ((long long)st.st_mtime > best_mtime) {
+                        best_mtime = (long long)st.st_mtime;
+                        snprintf(best, sizeof(best), "%s", cand);
+                    }
+                }
+            }
+            closedir(d);
+        }
+        if (best[0]) snprintf(out, sz, "%s", best);
+        else         snprintf(out, sz, "%s/save", base);
+    } else {
+        snprintf(out, sz,
+                 "%s/prefixes/spfl27/drive_c/users/prospero/Documents/SPGAME/Football Life/2027/save",
+                 root);
+    }
+}
+
 /* ---- Action 3: Install Option File (EDIT00000000) & CPK Patches from USB ---- */
 static int tool_install_patches(const char *root, int is_pes21, const char *game_dir, char *msg, size_t msg_sz,
                                 SpflProgressFn cb, void *ctx)
@@ -899,15 +934,7 @@ static int tool_install_patches(const char *root, int is_pes21, const char *game
         snprintf(sp, sizeof(sp), "%s/%s", pdir, e->d_name);
         if (spfl_ci_eq(e->d_name, "EDIT00000000")) {
             char save_dir[1024], bak[1024];
-            if (is_pes21) {
-                snprintf(save_dir, sizeof(save_dir),
-                         "%s/prefixes/spfl27/drive_c/users/prospero/Documents/KONAMI/eFootball PES 2021 SEASON UPDATE/save",
-                         root);
-            } else {
-                snprintf(save_dir, sizeof(save_dir),
-                         "%s/prefixes/spfl27/drive_c/users/prospero/Documents/SPGAME/Football Life/2027/save",
-                         root);
-            }
+            spfl_resolve_save_dir(root, is_pes21, save_dir, sizeof(save_dir));
             mkdirs(save_dir);
             snprintf(dp, sizeof(dp), "%s/EDIT00000000", save_dir);
             snprintf(bak, sizeof(bak), "%s/EDIT00000000.bak", save_dir);
@@ -1099,6 +1126,889 @@ static int tool_copy_to_ssd(const char *root, int is_pes21, char *game_dir, size
     snprintf(msg, msg_sz, "Copied %s (%d files, %.1f GB) to Internal SSD!",
              is_pes21 ? "PES 2021" : "FL 27", copied,
              (double)done / (1024.0 * 1024.0 * 1024.0));
+    return 0;
+}
+
+/* ---- Action 6: Quick USB Option File (EDIT00000000) Auto-Finder & Installer ---- */
+static int tool_quick_option_file(const char *root, int is_pes21, char *msg, size_t msg_sz,
+                                  SpflProgressFn cb, void *ctx)
+{
+    char usb[256] = "";
+    if (find_usb_root(usb, sizeof(usb)) != 0) {
+        snprintf(msg, msg_sz, "No USB drive found (/mnt/usb0..1)");
+        return -1;
+    }
+    static const char *const subdirs[] = {
+        "", "WEPES", "OptionFile", "FL27_PATCHES", "SPFL27_PATCHES", "PES21_PATCHES", "save", "SAVE"
+    };
+    char found[1024] = "";
+    uint64_t fsize = 0;
+    for (size_t i = 0; i < sizeof(subdirs) / sizeof(subdirs[0]) && !found[0]; i++) {
+        char cand[1024];
+        if (subdirs[i][0]) snprintf(cand, sizeof(cand), "%s/%s/EDIT00000000", usb, subdirs[i]);
+        else               snprintf(cand, sizeof(cand), "%s/EDIT00000000", usb);
+        struct stat st;
+        if (stat(cand, &st) == 0 && S_ISREG(st.st_mode) && st.st_size > 1024) {
+            snprintf(found, sizeof(found), "%s", cand);
+            fsize = (uint64_t)st.st_size;
+        }
+    }
+    if (!found[0]) {
+        snprintf(msg, msg_sz, "EDIT00000000 not found on USB (put in USB root or WEPES/)");
+        return -1;
+    }
+    char save_dir[1024], dp[1024], bak[1024];
+    spfl_resolve_save_dir(root, is_pes21, save_dir, sizeof(save_dir));
+    mkdirs(save_dir);
+    snprintf(dp, sizeof(dp), "%s/EDIT00000000", save_dir);
+    snprintf(bak, sizeof(bak), "%s/EDIT00000000.bak", save_dir);
+    if (cb) cb("Installing Option File...", found, 0.35f, ctx);
+    struct stat dst_st;
+    int backed = 0;
+    if (stat(dp, &dst_st) == 0 && S_ISREG(dst_st.st_mode)) {
+        uint64_t bdone = 0, blast = 0;
+        if (spfl_copy_file_chunked(dp, bak, &bdone, (uint64_t)dst_st.st_size, "Backing up old Option File...", NULL, NULL, &blast) == 0)
+            backed = 1;
+    }
+    uint64_t done = 0, last_ms = 0;
+    if (spfl_copy_file_chunked(found, dp, &done, fsize, "Installing Option File...", cb, ctx, &last_ms) != 0) {
+        snprintf(msg, msg_sz, "Failed to copy EDIT00000000");
+        return -1;
+    }
+    if (cb) cb("Option File Installed!", "EDIT00000000", 1.0f, ctx);
+    snprintf(msg, msg_sz, "Installed EDIT00000000 for %s%s",
+             is_pes21 ? "PES 2021" : "FL 27",
+             backed ? " (old saved as .bak)" : "");
+    return 0;
+}
+
+/* ---- Action 7: Full Interactive Sider Mod Manager (all cpk.root & lua.module entries) ---- */
+#define SPFL_MAX_SIDER_MODS 64
+
+typedef struct SpflSiderModEntry {
+    int  line_idx;
+    int  enabled;
+    int  is_lua; /* 0 = cpk.root, 1 = lua.module */
+    char label[72];
+} SpflSiderModEntry;
+
+typedef struct SpflSiderModList {
+    int count;
+    int loaded;
+    char ini_path[1024];
+    SpflSiderModEntry items[SPFL_MAX_SIDER_MODS];
+} SpflSiderModList;
+
+static void sider_mod_list_load(const char *game_dir, SpflSiderModList *ml)
+{
+    memset(ml, 0, sizeof(*ml));
+    if (spfl_find_sider_ini(game_dir, ml->ini_path, sizeof(ml->ini_path)) != 0) return;
+    size_t len = 0;
+    uint8_t *buf = read_whole_file(ml->ini_path, 512 * 1024, &len);
+    if (!buf) return;
+    ml->loaded = 1;
+
+    int line_idx = 0;
+    char *p = (char *)buf;
+    while (*p && ml->count < SPFL_MAX_SIDER_MODS) {
+        char *eol = p;
+        while (*eol && *eol != '\n') eol++;
+        size_t llen = (size_t)(eol - p);
+        if (llen > 0 && p[llen - 1] == '\r') llen--;
+
+        char line[512];
+        size_t cp = llen < sizeof(line) - 1 ? llen : sizeof(line) - 1;
+        memcpy(line, p, cp);
+        line[cp] = 0;
+
+        char *t = line;
+        while (*t == ' ' || *t == '\t') t++;
+        int commented = 0;
+        if (*t == ';') {
+            commented = 1;
+            t++;
+            while (*t == ' ' || *t == '\t') t++;
+        }
+        int is_lua = -1;
+        if (strncmp(t, "lua.module", 10) == 0) is_lua = 1;
+        else if (strncmp(t, "cpk.root", 8) == 0) is_lua = 0;
+
+        if (is_lua >= 0) {
+            char *q1 = strchr(t, '"');
+            char *q2 = q1 ? strchr(q1 + 1, '"') : NULL;
+            if (q1 && q2 && q2 > q1 + 1) {
+                char name[128];
+                size_t nlen = (size_t)(q2 - (q1 + 1));
+                if (nlen >= sizeof(name)) nlen = sizeof(name) - 1;
+                memcpy(name, q1 + 1, nlen);
+                name[nlen] = 0;
+                /* Clean prefix .\livecpk\ for readability */
+                const char *disp = name;
+                if (strncmp(disp, ".\\livecpk\\", 10) == 0 || strncmp(disp, "./livecpk/", 10) == 0)
+                    disp += 10;
+                else if (strncmp(disp, "livecpk\\", 8) == 0 || strncmp(disp, "livecpk/", 8) == 0)
+                    disp += 8;
+                SpflSiderModEntry *e = &ml->items[ml->count++];
+                e->line_idx = line_idx;
+                e->enabled = commented ? 0 : 1;
+                e->is_lua = is_lua;
+                snprintf(e->label, sizeof(e->label), "%s %s", is_lua ? "[LUA]" : "[CPK]", disp);
+            }
+        }
+        line_idx++;
+        p = (*eol == '\n') ? (eol + 1) : eol;
+    }
+    free(buf);
+}
+
+static int sider_mod_list_toggle(SpflSiderModList *ml, int idx)
+{
+    if (!ml->loaded || idx < 0 || idx >= ml->count) return -1;
+    size_t len = 0;
+    uint8_t *buf = read_whole_file(ml->ini_path, 512 * 1024, &len);
+    if (!buf) return -1;
+
+    int target_line = ml->items[idx].line_idx;
+    int want_enable = !ml->items[idx].enabled;
+    size_t cap = len + 128;
+    char *out = (char *)malloc(cap);
+    if (!out) { free(buf); return -1; }
+    size_t olen = 0;
+
+    int line_idx = 0;
+    char *p = (char *)buf;
+    while (*p) {
+        char *eol = p;
+        while (*eol && *eol != '\n') eol++;
+        size_t raw_len = (size_t)(eol - p);
+        int has_nl = (*eol == '\n');
+        int has_cr = (raw_len > 0 && p[raw_len - 1] == '\r');
+        size_t llen = has_cr ? (raw_len - 1) : raw_len;
+
+        if (line_idx == target_line) {
+            char line[512];
+            size_t cp = llen < sizeof(line) - 1 ? llen : sizeof(line) - 1;
+            memcpy(line, p, cp);
+            line[cp] = 0;
+            char *t = line;
+            while (*t == ' ' || *t == '\t') t++;
+            if (want_enable) {
+                if (*t == ';') {
+                    t++;
+                    while (*t == ' ' || *t == '\t') t++;
+                }
+                size_t tl = strlen(t);
+                if (olen + tl + 4 < cap) {
+                    memcpy(out + olen, t, tl);
+                    olen += tl;
+                }
+            } else {
+                size_t tl = strlen(t);
+                if (olen + tl + 5 < cap) {
+                    if (*t != ';') out[olen++] = ';';
+                    memcpy(out + olen, t, tl);
+                    olen += tl;
+                }
+            }
+            if (has_cr) out[olen++] = '\r';
+            if (has_nl) out[olen++] = '\n';
+        } else {
+            size_t chunk = raw_len + (has_nl ? 1 : 0);
+            if (olen + chunk < cap) {
+                memcpy(out + olen, p, chunk);
+                olen += chunk;
+            }
+        }
+        line_idx++;
+        p = has_nl ? (eol + 1) : eol;
+    }
+
+    int rc = write_whole_file(ml->ini_path, out, olen);
+    free(out);
+    free(buf);
+    if (rc == 0) ml->items[idx].enabled = want_enable;
+    return rc;
+}
+
+/* ---- Auto-Deploy ps5_dualsense.lua Sider Module for Live Match Light Bar / Haptics / Whistle ---- */
+static void spfl_deploy_dualsense_lua(const char *game_dir)
+{
+    char ini[1024];
+    if (spfl_find_sider_ini(game_dir, ini, sizeof(ini)) != 0) return;
+
+    char mod_dir[1024], lua_path[1024];
+    snprintf(mod_dir, sizeof(mod_dir), "%s", ini);
+    char *sl = strrchr(mod_dir, '/');
+    if (!sl) return;
+    *sl = 0;
+    snprintf(lua_path, sizeof(lua_path), "%s/modules", mod_dir);
+    mkdirs(lua_path);
+    snprintf(lua_path, sizeof(lua_path), "%s/modules/ps5_dualsense.lua", mod_dir);
+
+    static const char lua_src[] =
+        "-- PS5 DualSense Live Match Bridge (Team & Kit Light Bar Colors, Goal Haptics & Whistle)\n"
+        "local m = {}\n"
+        "local seq = 0\n"
+        "local cur_rgb = 0\n"
+        "local home_id = 0\n"
+        "local last_goal_t = 0\n"
+        "local team_kits = {\n"
+        "  [109]={0xFFFFFF,0xFF6A00,0x384878}, [108]={0x004D98,0xFFD000,0x20D080}, [103]={0xE01828,0x182848,0x00C896},\n"
+        "  [173]={0x58B8F0,0x1C2840,0xC81840}, [101]={0xDC1428,0x182030,0xF5D018}, [102]={0x1450D8,0xF5D018,0x182030},\n"
+        "  [100]={0xD81820,0x181820,0x20B8E0}, [127]={0xDC1428,0x181820,0xF5E8D0}, [126]={0xF5D018,0x181820,0xE8E8E8},\n"
+        "  [114]={0x143888,0xF0F0F0,0xE02040}, [120]={0xFFFFFF,0xF5D018,0x182848}, [121]={0xD81428,0xF0F0F0,0x202838},\n"
+        "  [119]={0x1450D0,0xF0F0F0,0xF5B818}, [327]={0x2090F0,0x182848,0xF0F0F0}, [116]={0xD82028,0xF0F0F0,0x182030},\n"
+        "  [122]={0x881828,0xF0F0F0,0x182848}, [125]={0x68B8F0,0x182848,0xF0F0F0}, [179]={0xFFFFFF,0x182848,0x20B8A0},\n"
+        "  [191]={0x147838,0xF0F0F0,0x182028}, [192]={0x1448C8,0xF5B818,0x182030}, [172]={0xD81828,0x182848,0xF0F0F0},\n"
+        "  [45]={0xF5D018,0x1448D8,0x14A048}, [50]={0x60B8F5,0x142868,0xF0F0F0}, [9]={0x1848D8,0xF0F0F0,0xE01828},\n"
+        "  [12]={0xD81820,0xF5D018,0x182848}, [7]={0xFFFFFF,0x181820,0xD81820}, [14]={0xFFFFFF,0xD81820,0x183888},\n"
+        "  [16]={0x1858D8,0xF0F0F0,0x182030}, [15]={0xD81820,0x148840,0xF0F0F0}, [13]={0xF57818,0x143888,0x182030},\n"
+        "  [10]={0x209040,0xF0F0F0,0x182030},\n"
+        "}\n"
+        "local fallback_pal = { 0x1E90FF, 0xFF3040, 0x20D070, 0xF5B818, 0xA855F7, 0x00D4C8 }\n"
+        "local function kit_color(tid, slot)\n"
+        "  local k = team_kits[tid]\n"
+        "  if k then return k[slot] or k[1] end\n"
+        "  local idx = ((tid + (slot - 1) * 2) % #fallback_pal) + 1\n"
+        "  return fallback_pal[idx]\n"
+        "end\n"
+        "local function emit(evt, rgb)\n"
+        "  seq = seq + 1\n"
+        "  if rgb and rgb ~= 0 then cur_rgb = rgb end\n"
+        "  local f = io.open('C:\\\\spfl_match_event.txt', 'wb')\n"
+        "  if f then\n"
+        "    f:write(string.format('%d %d %06x\\n', seq, evt, cur_rgb))\n"
+        "    f:close()\n"
+        "  end\n"
+        "end\n"
+        "local function on_set_teams(ctx, home, away)\n"
+        "  home_id = home or away or 0\n"
+        "  emit(0, kit_color(home_id, 1))\n"
+        "end\n"
+        "local function on_set_conditions(ctx)\n"
+        "  emit(1, cur_rgb)\n"
+        "end\n"
+        "local function on_data_ready(ctx, filename)\n"
+        "  local tid_s, p_s = string.match(filename, 'u0*(%d+)p([123])')\n"
+        "  if tid_s and p_s then\n"
+        "    local tid = tonumber(tid_s) or 0\n"
+        "    local slot = tonumber(p_s) or 1\n"
+        "    if home_id == 0 or tid == home_id then\n"
+        "      local c = kit_color(tid, slot)\n"
+        "      if c ~= cur_rgb then emit(0, c) end\n"
+        "    end\n"
+        "  elseif string.find(filename, 'common\\\\demo\\\\fixdemo\\\\goal\\\\cut_data\\\\goal', 1, true) then\n"
+        "    local now = os.time()\n"
+        "    if now - last_goal_t >= 6 then\n"
+        "      last_goal_t = now\n"
+        "      emit(2, cur_rgb)\n"
+        "    end\n"
+        "  elseif filename == 'common\\\\script\\\\flow\\\\Match\\\\MatchEnd.json' then\n"
+        "    emit(3, cur_rgb)\n"
+        "  end\n"
+        "end\n"
+        "function m.init(ctx)\n"
+        "  ctx.register('set_teams', on_set_teams)\n"
+        "  ctx.register('after_set_conditions', on_set_conditions)\n"
+        "  ctx.register('livecpk_data_ready', on_data_ready)\n"
+        "end\n"
+        "return m\n";
+
+    (void)write_whole_file(lua_path, lua_src, sizeof(lua_src) - 1);
+
+    /* Ensure lua.module = "ps5_dualsense.lua" is registered in sider.ini */
+    size_t len = 0;
+    uint8_t *buf = read_whole_file(ini, 512 * 1024, &len);
+    if (!buf) return;
+    if (!strstr((const char *)buf, "ps5_dualsense.lua")) {
+        const char *add = "\r\nlua.module = \"ps5_dualsense.lua\"\r\n";
+        size_t alen = strlen(add);
+        char *out = (char *)malloc(len + alen + 1);
+        if (out) {
+            memcpy(out, buf, len);
+            memcpy(out + len, add, alen);
+            (void)write_whole_file(ini, out, len + alen);
+            free(out);
+        }
+    }
+    free(buf);
+}
+
+/* ---- Shared PS5 LAN IPv4 Detector (zero packets sent) ---- */
+static int spfl_detect_lan_ip(char *out, size_t out_sz)
+{
+    if (!out || out_sz < 16) return -1;
+    out[0] = 0;
+    int s = socket(AF_INET, SOCK_DGRAM, 0);
+    if (s < 0) return -1;
+    struct sockaddr_in dst, local;
+    memset(&dst, 0, sizeof(dst));
+    memset(&local, 0, sizeof(local));
+    dst.sin_family = AF_INET;
+    dst.sin_port = htons(53);
+    dst.sin_addr.s_addr = htonl(0x08080808u); /* 8.8.8.8 */
+    socklen_t sl = sizeof(local);
+    int ok = (connect(s, (struct sockaddr *)&dst, sizeof(dst)) == 0 &&
+              getsockname(s, (struct sockaddr *)&local, &sl) == 0 &&
+              local.sin_addr.s_addr != 0);
+    close(s);
+    if (!ok) return -1;
+    const uint8_t *b = (const uint8_t *)&local.sin_addr.s_addr;
+    snprintf(out, out_sz, "%u.%u.%u.%u", b[0], b[1], b[2], b[3]);
+    return 0;
+}
+
+/* ---- Action 8: Online Server & Ping Test (PESBUL RTT + LAN IP + UDP Port) ---- */
+static int spfl_tcp_ping_ms(const char *ip, uint16_t port, int timeout_ms)
+{
+    int s = socket(AF_INET, SOCK_STREAM, 0);
+    if (s < 0) return -1;
+    int fl = fcntl(s, F_GETFL, 0);
+    if (fl >= 0) (void)fcntl(s, F_SETFL, fl | O_NONBLOCK);
+
+    struct sockaddr_in addr;
+    memset(&addr, 0, sizeof(addr));
+    addr.sin_family = AF_INET;
+    addr.sin_port = htons(port);
+    if (inet_pton(AF_INET, ip, &addr.sin_addr) != 1) { close(s); return -1; }
+
+    struct timespec t0, t1;
+    clock_gettime(CLOCK_MONOTONIC, &t0);
+    int rc = connect(s, (struct sockaddr *)&addr, sizeof(addr));
+    if (rc < 0 && errno != EINPROGRESS) { close(s); return -1; }
+
+    if (rc != 0) {
+        struct pollfd pfd;
+        pfd.fd = s;
+        pfd.events = POLLOUT;
+        pfd.revents = 0;
+        int pr = poll(&pfd, 1, timeout_ms);
+        if (pr <= 0) { close(s); return -1; }
+        int so_err = 0;
+        socklen_t slen = sizeof(so_err);
+        if (getsockopt(s, SOL_SOCKET, SO_ERROR, &so_err, &slen) != 0) { close(s); return -1; }
+        /* Both 0 (SYN-ACK) and ECONNREFUSED (RST from target host) prove host reachability + exact RTT */
+        if (so_err != 0 && so_err != ECONNREFUSED) { close(s); return -1; }
+    }
+    clock_gettime(CLOCK_MONOTONIC, &t1);
+    close(s);
+    int ms = (int)((t1.tv_sec - t0.tv_sec) * 1000 + (t1.tv_nsec - t0.tv_nsec) / 1000000);
+    return (ms < 1) ? 1 : ms;
+}
+
+static int tool_online_ping_test(uint32_t udp_port, char *msg, size_t msg_sz, SpflProgressFn cb, void *ctx)
+{
+    char lan_ip[32] = "Offline";
+    int has_lan = (spfl_detect_lan_ip(lan_ip, sizeof(lan_ip)) == 0);
+    if (cb) cb("Testing Online Servers...", "Checking PS5 network...", 0.12f, ctx);
+    if (!has_lan) {
+        snprintf(msg, msg_sz, "PS5 is Offline — check Wi-Fi / LAN connection");
+        return -1;
+    }
+
+    int pb_sum = 0, pb_cnt = 0;
+    for (int i = 0; i < 3; i++) {
+        char det[96];
+        snprintf(det, sizeof(det), "Ping %d / 3 to PESBUL (151.247.209.104)...", i + 1);
+        if (cb) cb("Testing Online Servers...", det, 0.18f + 0.13f * (float)i, ctx);
+        int ms = spfl_tcp_ping_ms("151.247.209.104", 443, 1500);
+        if (ms < 0) ms = spfl_tcp_ping_ms("151.247.209.104", 80, 1500);
+        if (ms > 0) { pb_sum += ms; pb_cnt++; }
+    }
+
+    int nb_sum = 0, nb_cnt = 0;
+    for (int i = 0; i < 3; i++) {
+        char det[96];
+        snprintf(det, sizeof(det), "Ping %d / 3 to NOBK (159.195.86.133:8080)...", i + 1);
+        if (cb) cb("Testing Online Servers...", det, 0.58f + 0.13f * (float)i, ctx);
+        int ms = spfl_tcp_ping_ms("159.195.86.133", 8080, 1500);
+        if (ms < 0) ms = spfl_tcp_ping_ms("159.195.86.133", 443, 1500);
+        if (ms > 0) { nb_sum += ms; nb_cnt++; }
+    }
+
+    char pb_str[32], nb_str[32];
+    if (pb_cnt > 0) snprintf(pb_str, sizeof(pb_str), "%d ms", pb_sum / pb_cnt);
+    else            snprintf(pb_str, sizeof(pb_str), "OFF");
+    if (nb_cnt > 0) snprintf(nb_str, sizeof(nb_str), "%d ms", nb_sum / nb_cnt);
+    else            snprintf(nb_str, sizeof(nb_str), "OFF");
+
+    snprintf(msg, msg_sz, "PESBUL: %s  •  NOBK: %s  •  LAN: %s  •  UDP: %u",
+             pb_str, nb_str, lan_ip, (unsigned)udp_port);
+    return (pb_cnt > 0 || nb_cnt > 0) ? 0 : -1;
+}
+
+/* ---- Action 9: Internal SSD Quick Save Snapshots (3 Slots, Zero USB Required) ---- */
+static void spfl_snapshot_slot_dir(const char *root, int is_pes21, int slot, char *out, size_t out_sz)
+{
+    snprintf(out, out_sz, "%s/snapshots/%s/slot%d", root, is_pes21 ? "pes21" : "fl27", slot + 1);
+}
+
+static void spfl_snapshot_slot_info(const char *root, int is_pes21, int slot, char *out, size_t out_sz, int *has_data)
+{
+    char sdir[1024], meta[1024];
+    spfl_snapshot_slot_dir(root, is_pes21, slot, sdir, sizeof(sdir));
+    snprintf(meta, sizeof(meta), "%s/meta.txt", sdir);
+    size_t len = 0;
+    uint8_t *buf = read_whole_file(meta, 256, &len);
+    if (buf && len > 0) {
+        while (len > 0 && (buf[len - 1] == '\n' || buf[len - 1] == '\r')) buf[--len] = 0;
+        snprintf(out, out_sz, "%s", (const char *)buf);
+        if (has_data) *has_data = 1;
+        free(buf);
+        return;
+    }
+    free(buf);
+    snprintf(out, out_sz, "Empty Slot");
+    if (has_data) *has_data = 0;
+}
+
+static int spfl_snapshot_save(const char *root, int is_pes21, int slot, char *msg, size_t msg_sz,
+                              SpflProgressFn cb, void *ctx)
+{
+    const char *sub = is_pes21 ? "KONAMI" : "SPGAME";
+    char src_dir[1024], sdir[1024], dst_sub[1024], meta_path[1024];
+    snprintf(src_dir, sizeof(src_dir),
+             "%s/prefixes/spfl27/drive_c/users/prospero/Documents/%s", root, sub);
+    uint64_t total = spfl_dir_bytes(src_dir, NULL);
+    if (total == 0) {
+        snprintf(msg, msg_sz, "No %s saves found to snapshot yet", is_pes21 ? "PES 2021" : "FL 27");
+        return -1;
+    }
+    spfl_snapshot_slot_dir(root, is_pes21, slot, sdir, sizeof(sdir));
+    snprintf(dst_sub, sizeof(dst_sub), "%s/%s", sdir, sub);
+    mkdirs(dst_sub);
+
+    uint64_t done = 0, last_ms = 0;
+    int files = 0;
+    if (cb) cb("Saving SSD Snapshot...", is_pes21 ? "PES 2021 Saves" : "FL 27 Saves", 0.1f, ctx);
+    spfl_copy_tree(src_dir, dst_sub, &done, total, "Saving SSD Snapshot...", cb, ctx, &last_ms, &files);
+
+    time_t now = time(NULL);
+    struct tm *tm_now = localtime(&now);
+    char meta[128];
+    if (tm_now) {
+        snprintf(meta, sizeof(meta), "%04d-%02d-%02d %02d:%02d  (%d files)\n",
+                 tm_now->tm_year + 1900, tm_now->tm_mon + 1, tm_now->tm_mday,
+                 tm_now->tm_hour, tm_now->tm_min, files);
+    } else {
+        snprintf(meta, sizeof(meta), "Saved  (%d files)\n", files);
+    }
+    snprintf(meta_path, sizeof(meta_path), "%s/meta.txt", sdir);
+    (void)write_whole_file(meta_path, meta, strlen(meta));
+    snprintf(msg, msg_sz, "Saved Slot %d (%d files) on Internal SSD", slot + 1, files);
+    return 0;
+}
+
+static int spfl_snapshot_restore(const char *root, int is_pes21, int slot, char *msg, size_t msg_sz,
+                                 SpflProgressFn cb, void *ctx)
+{
+    const char *sub = is_pes21 ? "KONAMI" : "SPGAME";
+    char sdir[1024], src_sub[1024], dst_sub[1024];
+    spfl_snapshot_slot_dir(root, is_pes21, slot, sdir, sizeof(sdir));
+    snprintf(src_sub, sizeof(src_sub), "%s/%s", sdir, sub);
+    if (!spfl_is_dir(src_sub)) {
+        snprintf(msg, msg_sz, "Slot %d is empty", slot + 1);
+        return -1;
+    }
+    snprintf(dst_sub, sizeof(dst_sub),
+             "%s/prefixes/spfl27/drive_c/users/prospero/Documents/%s", root, sub);
+    uint64_t total = spfl_dir_bytes(src_sub, NULL);
+    uint64_t done = 0, last_ms = 0;
+    int files = 0;
+    if (cb) cb("Restoring SSD Snapshot...", is_pes21 ? "PES 2021 Saves" : "FL 27 Saves", 0.1f, ctx);
+    spfl_copy_tree(src_sub, dst_sub, &done, total, "Restoring SSD Snapshot...", cb, ctx, &last_ms, &files);
+    snprintf(msg, msg_sz, "Restored Slot %d (%d files) from Internal SSD", slot + 1, files);
+    return 0;
+}
+
+/* ---- Auto DpFileList.bin Generator (Native PS5, No PC Required!) ---- */
+static int spfl_cpk_name_cmp(const void *a, const void *b)
+{
+    const char *sa = (const char *)a;
+    const char *sb = (const char *)b;
+    int da = (strncasecmp(sa, "dt80_", 5) == 0) ? 0 : 1;
+    int db = (strncasecmp(sb, "dt80_", 5) == 0) ? 0 : 1;
+    if (da != db) return da - db;
+    return strcasecmp(sa, sb);
+}
+
+static int tool_generate_dpfilelist(const char *game_dir, char *msg, size_t msg_sz)
+{
+    if (!game_dir || !game_dir[0]) {
+        snprintf(msg, msg_sz, "Game folder not found");
+        return -1;
+    }
+    char dl_dir[1024], dp_path[1024], bak_path[1024];
+    snprintf(dl_dir, sizeof(dl_dir), "%s/download", game_dir);
+    if (!spfl_is_dir(dl_dir)) {
+        snprintf(msg, msg_sz, "No download/ folder found in game directory");
+        return -1;
+    }
+
+    char names[64][36];
+    int count = 0;
+    DIR *d = opendir(dl_dir);
+    if (!d) {
+        snprintf(msg, msg_sz, "Cannot open download/ folder");
+        return -1;
+    }
+    struct dirent *ent;
+    while ((ent = readdir(d)) != NULL && count < 64) {
+        if (ent->d_name[0] == '.') continue;
+        if (!spfl_ci_ends_with(ent->d_name, ".cpk")) continue;
+        if (strlen(ent->d_name) >= 36) continue;
+        snprintf(names[count], sizeof(names[count]), "%s", ent->d_name);
+        count++;
+    }
+    closedir(d);
+
+    if (count == 0) {
+        snprintf(msg, msg_sz, "No .cpk files found in download/");
+        return -1;
+    }
+    qsort(names, (size_t)count, sizeof(names[0]), spfl_cpk_name_cmp);
+
+    uint32_t dlc_ver = 700u; /* Default Data Pack 7.00 (0x2bc) */
+    snprintf(dp_path, sizeof(dp_path), "%s/DpFileList.bin", dl_dir);
+    snprintf(bak_path, sizeof(bak_path), "%s/DpFileList.bin.bak", dl_dir);
+    FILE *old_fp = fopen(dp_path, "rb");
+    if (old_fp) {
+        uint32_t v = 0;
+        if (fread(&v, 4, 1, old_fp) == 1 && v >= 100 && v <= 9999) dlc_ver = v;
+        fclose(old_fp);
+        if (access(bak_path, F_OK) != 0) {
+            uint64_t bdone = 0, btot = 3080, lms = 0;
+            (void)spfl_copy_file_chunked(dp_path, bak_path, &bdone, btot, NULL, NULL, NULL, &lms);
+        }
+    }
+
+    uint8_t out[8 + 64 * 48];
+    memset(out, 0, sizeof(out));
+    uint32_t cnt_u32 = (uint32_t)count;
+    memcpy(out + 0, &dlc_ver, 4);
+    memcpy(out + 4, &cnt_u32, 4);
+    for (int i = 0; i < count; i++) {
+        uint8_t *e = out + 8 + (size_t)i * 48;
+        uint32_t seq1 = (uint32_t)((i + 1) * 100);
+        uint32_t seq2 = 10000u + seq1;
+        uint32_t en = 1u;
+        memcpy(e + 0, &seq1, 4);
+        memcpy(e + 4, &seq2, 4);
+        strncpy((char *)(e + 8), names[i], 35);
+        memcpy(e + 44, &en, 4);
+    }
+    if (write_whole_file(dp_path, out, sizeof(out)) != 0) {
+        snprintf(msg, msg_sz, "Failed to write DpFileList.bin");
+        return -1;
+    }
+    snprintf(msg, msg_sz, "Generated DpFileList.bin: %d CPKs (DLC v%u.%02u)",
+             count, dlc_ver / 100, dlc_ver % 100);
+    return 0;
+}
+
+/* ---- Stadium Server Health Checker (Detect Missing Paths -> Black Screen Fix) ---- */
+static void spfl_trim_str(char *s)
+{
+    char *p = s;
+    while (*p == ' ' || *p == '\t' || *p == '\r' || *p == '\n') p++;
+    if (p != s) memmove(s, p, strlen(p) + 1);
+    size_t n = strlen(s);
+    while (n > 0 && (s[n - 1] == ' ' || s[n - 1] == '\t' || s[n - 1] == '\r' || s[n - 1] == '\n'))
+        s[--n] = 0;
+}
+
+static void spfl_check_stadium_map(const char *std_root, const char *map_file, int path_col,
+                                   int *total, int *missing, char *first_bad, size_t first_bad_sz)
+{
+    char p[1024];
+    snprintf(p, sizeof(p), "%s/%s", std_root, map_file);
+    FILE *fp = fopen(p, "rb");
+    if (!fp) return;
+    char line[512];
+    while (fgets(line, sizeof(line), fp)) {
+        char *hash = strchr(line, '#');
+        if (hash) *hash = 0;
+        spfl_trim_str(line);
+        if (!line[0]) continue;
+        /* Extract N-th comma-separated field (0-based) */
+        char *cur = line;
+        char *field = NULL;
+        for (int col = 0; col <= path_col; col++) {
+            char *comma = strchr(cur, ',');
+            if (col == path_col) {
+                if (comma) *comma = 0;
+                field = cur;
+                break;
+            }
+            if (!comma) break;
+            cur = comma + 1;
+        }
+        if (!field) continue;
+        spfl_trim_str(field);
+        if (!field[0]) continue;
+        for (char *q = field; *q; q++) if (*q == '\\') *q = '/';
+        (*total)++;
+        char full[1024];
+        snprintf(full, sizeof(full), "%s/%s", std_root, field);
+        if (!spfl_is_dir(full)) {
+            (*missing)++;
+            if (first_bad && !first_bad[0])
+                snprintf(first_bad, first_bad_sz, "%s", field);
+        }
+    }
+    fclose(fp);
+}
+
+static int tool_check_stadium_server(const char *game_dir, char *msg, size_t msg_sz)
+{
+    if (!game_dir || !game_dir[0]) {
+        snprintf(msg, msg_sz, "Game folder not found");
+        return -1;
+    }
+    char std_root[1024];
+    const char *cands[2] = { "SiderAddons/content/stadium-server", "content/stadium-server" };
+    std_root[0] = 0;
+    for (int i = 0; i < 2; i++) {
+        char t[1024];
+        snprintf(t, sizeof(t), "%s/%s", game_dir, cands[i]);
+        if (spfl_is_dir(t)) { snprintf(std_root, sizeof(std_root), "%s", t); break; }
+    }
+    if (!std_root[0]) {
+        snprintf(msg, msg_sz, "No stadium-server folder found (Sider stadiums not installed)");
+        return -1;
+    }
+    int total = 0, missing = 0;
+    char first_bad[128] = {0};
+    spfl_check_stadium_map(std_root, "map_teams.txt", 3, &total, &missing, first_bad, sizeof(first_bad));
+    spfl_check_stadium_map(std_root, "map_competitions.txt", 3, &total, &missing, first_bad, sizeof(first_bad));
+    if (total == 0) {
+        snprintf(msg, msg_sz, "Stadium Server found, but map_teams/competitions has 0 entries");
+        return 0;
+    }
+    if (missing == 0) {
+        snprintf(msg, msg_sz, "Stadium Server OK: %d/%d mapped stadiums verified!", total, total);
+    } else {
+        snprintf(msg, msg_sz, "Warning: %d/%d stadium paths missing (e.g. %s)", missing, total, first_bad);
+    }
+    return 0;
+}
+
+/* ---- Storage & Vulkan Shader Cache Manager ---- */
+static uint64_t spfl_rm_tree_contents(const char *dir)
+{
+    DIR *d = opendir(dir);
+    if (!d) return 0;
+    uint64_t freed = 0;
+    struct dirent *ent;
+    while ((ent = readdir(d)) != NULL) {
+        if (strcmp(ent->d_name, ".") == 0 || strcmp(ent->d_name, "..") == 0) continue;
+        char p[1024];
+        snprintf(p, sizeof(p), "%s/%s", dir, ent->d_name);
+        struct stat st;
+        if (stat(p, &st) != 0) continue;
+        if (S_ISDIR(st.st_mode)) {
+            freed += spfl_rm_tree_contents(p);
+            rmdir(p);
+        } else {
+            freed += (uint64_t)st.st_size;
+            unlink(p);
+        }
+    }
+    closedir(d);
+    return freed;
+}
+
+static int tool_clear_shader_cache(const char *root, const char *game_dir, int is_pes21,
+                                   char *msg, size_t msg_sz)
+{
+    char radv_dir[1024], cache_dir[1024], snap_dir[1024];
+    snprintf(radv_dir,  sizeof(radv_dir),  "%s/cache/radv", root);
+    snprintf(cache_dir, sizeof(cache_dir), "%s/prefixes/spfl27/pc5-cache", root);
+    snprintf(snap_dir,  sizeof(snap_dir),  "%s/%s", root, is_pes21 ? "snapshots_pes21" : "snapshots");
+
+    uint64_t freed = 0;
+    if (spfl_is_dir(radv_dir))  freed += spfl_rm_tree_contents(radv_dir);
+    if (spfl_is_dir(cache_dir)) freed += spfl_rm_tree_contents(cache_dir);
+    /* Also remove any DXVK/vkd3d .dxvk-cache files in game_dir */
+    if (game_dir && game_dir[0]) {
+        DIR *d = opendir(game_dir);
+        if (d) {
+            struct dirent *ent;
+            while ((ent = readdir(d)) != NULL) {
+                if (spfl_ci_ends_with(ent->d_name, ".dxvk-cache") ||
+                    spfl_ci_ends_with(ent->d_name, ".vkd3d-cache")) {
+                    char fp[1024];
+                    snprintf(fp, sizeof(fp), "%s/%s", game_dir, ent->d_name);
+                    struct stat st;
+                    if (stat(fp, &st) == 0) { freed += (uint64_t)st.st_size; unlink(fp); }
+                }
+            }
+            closedir(d);
+        }
+    }
+
+    uint64_t snap_bytes = spfl_is_dir(snap_dir) ? spfl_dir_bytes(snap_dir, NULL) : 0;
+    double freed_mb = (double)freed / (1024.0 * 1024.0);
+    double snap_mb  = (double)snap_bytes / (1024.0 * 1024.0);
+    snprintf(msg, msg_sz, "Cleared %.1f MB Shader Cache • Snapshots: %.1f MB (Saves untouched)",
+             freed_mb, snap_mb);
+    return 0;
+}
+
+/* ---- Pro Camera Presets (Sider Camera INI) ----
+ * preset: 0 = Default, 1 = Broadcast TV, 2 = Next-Gen Stadium, 3 = Classic Wide
+ */
+static const char *const g_cam_preset_labels[] = {
+    "Default", "Broadcast TV", "Next-Gen Stadium", "Classic Wide"
+};
+#define SPFL_CAM_PRESET_COUNT 4
+
+static void spfl_apply_camera_preset(const char *game_dir, int preset)
+{
+    if (!game_dir || !game_dir[0] || preset <= 0 || preset >= SPFL_CAM_PRESET_COUNT) return;
+    char mod_dir[1024], ini_path[1024];
+    snprintf(mod_dir, sizeof(mod_dir), "%s/SiderAddons/modules", game_dir);
+    if (!spfl_is_dir(mod_dir)) snprintf(mod_dir, sizeof(mod_dir), "%s/modules", game_dir);
+    if (!spfl_is_dir(mod_dir)) return;
+
+    if (preset == 1) {
+        /* Broadcast TV (realistic TV broadcast angle) */
+        const char *txt =
+            "zoom = 11.0\nheight = 0.35\nangle = 24.0\n"
+            "pitch_side = 0.0\nreplays = on\n";
+        snprintf(ini_path, sizeof(ini_path), "%s/BroadCastCam.ini", mod_dir);
+        (void)write_whole_file(ini_path, txt, strlen(txt));
+    } else if (preset == 2) {
+        /* Next-Gen Stadium (modern FIFA/eFootball dynamic stadium feel) */
+        const char *txt =
+            "zoom = 13.5\nheight = 0.28\nangle = 18.0\n";
+        snprintf(ini_path, sizeof(ini_path), "%s/StadiumCam.ini", mod_dir);
+        (void)write_whole_file(ini_path, txt, strlen(txt));
+    } else if (preset == 3) {
+        /* Classic Wide (competitive online view) */
+        const char *txt =
+            "zoom = 15.0\nheight = 0.42\nangle = 12.0\n";
+        snprintf(ini_path, sizeof(ini_path), "%s/DynamicWideCam.ini", mod_dir);
+        (void)write_whole_file(ini_path, txt, strlen(txt));
+    }
+}
+
+/* ---- Action 11: Mod Conflict & Sider Log Checker ---- */
+static int spfl_ci_contains(const char *hay, const char *needle)
+{
+    if (!hay || !needle || !needle[0]) return 0;
+    size_t nlen = strlen(needle);
+    for (const char *p = hay; *p; p++) {
+        if (strncasecmp(p, needle, nlen) == 0) return 1;
+    }
+    return 0;
+}
+
+static int tool_check_sider_log(const char *game_dir, char *msg, size_t msg_sz)
+{
+    if (!game_dir || !game_dir[0]) {
+        snprintf(msg, msg_sz, "Game folder not found");
+        return -1;
+    }
+    char sroot[1024], ini_path[1024], log_path[1024];
+    snprintf(sroot, sizeof(sroot), "%s/SiderAddons", game_dir);
+    if (!spfl_is_dir(sroot)) snprintf(sroot, sizeof(sroot), "%s", game_dir);
+    snprintf(ini_path, sizeof(ini_path), "%s/sider.ini", sroot);
+    snprintf(log_path, sizeof(log_path), "%s/sider.log", sroot);
+
+    FILE *f = fopen(ini_path, "r");
+    if (!f) {
+        snprintf(msg, msg_sz, "sider.ini not found in %s", sroot);
+        return -1;
+    }
+
+    char seen[192][128];
+    int seen_n = 0;
+    int active_lua = 0, active_cpk = 0;
+    int missing_lua = 0, missing_cpk = 0, dups = 0;
+    char first_issue[96] = "";
+    char line[512];
+
+    while (fgets(line, sizeof(line), f)) {
+        char *p = line;
+        while (*p == ' ' || *p == '\t') p++;
+        if (*p == ';' || *p == '#' || *p == '\r' || *p == '\n' || !*p) continue;
+
+        int is_lua = (strncasecmp(p, "lua.module", 10) == 0);
+        int is_cpk = (strncasecmp(p, "cpk.root", 8) == 0);
+        if (!is_lua && !is_cpk) continue;
+
+        char *q1 = strchr(p, '"');
+        char *q2 = q1 ? strchr(q1 + 1, '"') : NULL;
+        if (!q1 || !q2 || q2 <= q1 + 1) continue;
+
+        char val[256];
+        size_t vlen = (size_t)(q2 - (q1 + 1));
+        if (vlen >= sizeof(val)) vlen = sizeof(val) - 1;
+        memcpy(val, q1 + 1, vlen);
+        val[vlen] = 0;
+
+        /* Normalize slashes for PS5 */
+        for (size_t i = 0; val[i]; i++) if (val[i] == '\\') val[i] = '/';
+
+        /* Duplicate check */
+        int is_dup = 0;
+        for (int i = 0; i < seen_n; i++) {
+            if (strcasecmp(seen[i], val) == 0) { is_dup = 1; break; }
+        }
+        if (is_dup) {
+            dups++;
+            if (!first_issue[0]) snprintf(first_issue, sizeof(first_issue), "dup %s", val);
+        } else if (seen_n < 192) {
+            snprintf(seen[seen_n++], sizeof(seen[0]), "%s", val);
+        }
+
+        if (is_lua) {
+            active_lua++;
+            char fp[1024];
+            snprintf(fp, sizeof(fp), "%s/modules/%s", sroot, val);
+            if (!file_exists(fp)) {
+                missing_lua++;
+                if (!first_issue[0]) snprintf(first_issue, sizeof(first_issue), "missing %s", val);
+            }
+        } else {
+            active_cpk++;
+            const char *rel = val;
+            if (rel[0] == '.' && rel[1] == '/') rel += 2;
+            char dp[1024];
+            snprintf(dp, sizeof(dp), "%s/%s", sroot, rel);
+            if (!spfl_is_dir(dp)) {
+                missing_cpk++;
+                if (!first_issue[0]) snprintf(first_issue, sizeof(first_issue), "missing %s", rel);
+            }
+        }
+    }
+    fclose(f);
+
+    int log_errs = 0;
+    FILE *lf = fopen(log_path, "r");
+    if (lf) {
+        while (fgets(line, sizeof(line), lf)) {
+            if (spfl_ci_contains(line, "ERROR:") ||
+                spfl_ci_contains(line, "cannot open") ||
+                spfl_ci_contains(line, "syntax error") ||
+                spfl_ci_contains(line, "attempt to ") ||
+                spfl_ci_contains(line, "failed to load")) {
+                log_errs++;
+            }
+        }
+        fclose(lf);
+    }
+
+    int total_issues = missing_lua + missing_cpk + dups + log_errs;
+    if (total_issues == 0) {
+        snprintf(msg, msg_sz, "Sider OK: %d Lua + %d CPK roots • 0 conflicts • 0 log errors",
+                 active_lua, active_cpk);
+    } else {
+        snprintf(msg, msg_sz, "Issues: %d miss Lua, %d miss CPK, %d dup, %d log err%s%s",
+                 missing_lua, missing_cpk, dups, log_errs,
+                 first_issue[0] ? " • " : "", first_issue);
+    }
     return 0;
 }
 

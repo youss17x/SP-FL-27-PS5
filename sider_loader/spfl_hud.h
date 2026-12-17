@@ -38,6 +38,11 @@ typedef struct {
     volatile uint32_t peer_muted;
     volatile uint32_t voice_mode;
     volatile uint32_t room_active;
+    volatile uint32_t soft_mute;
+    volatile uint32_t vol_idx;
+    volatile uint32_t team_rgb;
+    volatile uint32_t match_evt_seq;
+    volatile uint32_t match_evt_type;
 } spfl_hud_voice_shm_t;
 
 #define HUD_TEX_W 416
@@ -582,6 +587,32 @@ static void spfl_hud_toggle_voice_room(void)
     }
 }
 
+static void spfl_hud_toggle_soft_mute(void)
+{
+    spfl_hud_voice_shm_t *vp = hud_ensure_voice_shm();
+    if (vp && vp->enabled) {
+        vp->soft_mute = vp->soft_mute ? 0u : 1u;
+    }
+}
+
+static void spfl_hud_adjust_voice_vol(int delta)
+{
+    spfl_hud_voice_shm_t *vp = hud_ensure_voice_shm();
+    if (vp && vp->enabled) {
+        int v = (int)vp->vol_idx + delta;
+        if (v < 0) v = 0;
+        if (v > 4) v = 4;
+        vp->vol_idx = (uint32_t)v;
+    }
+}
+
+static void spfl_hud_cycle_hud(void)
+{
+    LONG cur = InterlockedCompareExchange(&g_hud_enabled, 0, 0);
+    LONG next = (cur + 1) % 4;
+    InterlockedExchange(&g_hud_enabled, next);
+}
+
 static void hud_draw_overlay(IDXGISwapChain *sc)
 {
     ULONGLONG now = GetTickCount64();
@@ -766,9 +797,10 @@ static HRESULT WINAPI hook_dxgi_present1(IDXGISwapChain *This, UINT SyncInterval
 static void spfl_install_hud_hook(void)
 {
     char env[16] = {0};
-    if (GetEnvironmentVariableA("SPFL_FPS_HUD", env, sizeof(env)) == 0 || env[0] < '1' || env[0] > '3')
-        return;
-    g_hud_enabled = (LONG)(env[0] - '0');
+    if (GetEnvironmentVariableA("SPFL_FPS_HUD", env, sizeof(env)) > 0 && env[0] >= '1' && env[0] <= '3')
+        g_hud_enabled = (LONG)(env[0] - '0');
+    else
+        g_hud_enabled = 0;
 
     char om[16] = {0};
     if (GetEnvironmentVariableA("SPFL_ONLINE_MODE", om, sizeof(om)) > 0)

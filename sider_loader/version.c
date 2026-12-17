@@ -594,12 +594,30 @@ static DWORD WINAPI sider_loader_thread(LPVOID unused)
             WORD rel  = (WORD)(prev_btns & ~cur);
             BOOL combo = ((cur & (BTN_L3 | BTN_R3)) == (BTN_L3 | BTN_R3));
             BOOL voice_combo = (!overlay_open && !combo && ((cur & (BTN_LB | BTN_R3)) == (BTN_LB | BTN_R3)));
+            BOOL mute_combo  = (!overlay_open && !combo && ((cur & (BTN_LB | BTN_L3)) == (BTN_LB | BTN_L3)));
+            BOOL hud_combo   = (!overlay_open && !combo && ((cur & (BTN_RB | BTN_R3)) == (BTN_RB | BTN_R3)));
             static BOOL prev_voice_combo = FALSE;
+            static BOOL prev_mute_combo  = FALSE;
+            static BOOL prev_hud_combo   = FALSE;
             if (voice_combo && !prev_voice_combo) {
                 spfl_hud_toggle_voice_room();
                 combo_used = TRUE;
             }
+            if (mute_combo && !prev_mute_combo) {
+                spfl_hud_toggle_soft_mute();
+                combo_used = TRUE;
+            }
+            if (hud_combo && !prev_hud_combo) {
+                spfl_hud_cycle_hud();
+                combo_used = TRUE;
+            }
+            if (!overlay_open && !combo && (cur & BTN_LB)) {
+                if (edge & BTN_DPAD_UP)   spfl_hud_adjust_voice_vol(+1);
+                if (edge & BTN_DPAD_DOWN) spfl_hud_adjust_voice_vol(-1);
+            }
             prev_voice_combo = voice_combo;
+            prev_mute_combo  = mute_combo;
+            prev_hud_combo   = hud_combo;
             BOOL l2 = (st.Gamepad.bLeftTrigger > 120);
             BOOL r2 = (st.Gamepad.bRightTrigger > 120);
             BOOL dl = (cur & BTN_DPAD_LEFT) != 0;

@@ -23,6 +23,11 @@ typedef struct SpflVoiceShm {
     volatile uint32_t peer_muted;     /* 1 when remote opponent's mic is muted (flags=2) */
     volatile uint32_t voice_mode;     /* 1 = All Online Matches, 2 = Friendly Rooms Only */
     volatile uint32_t room_active;    /* 1 = Voice armed/active, 0 = Standby (toggle with L1+R3) */
+    volatile uint32_t soft_mute;      /* 1 = Software mic mute toggled in-game (L1+L3) */
+    volatile uint32_t vol_idx;        /* 0..4 (50%..150%), live adjustable via L1+Up/Down */
+    volatile uint32_t team_rgb;       /* 0x00RRGGBB active team kit color from ps5_dualsense.lua */
+    volatile uint32_t match_evt_seq;  /* Monotonic match event counter */
+    volatile uint32_t match_evt_type; /* 1=Kickoff, 2=Goal, 3=Whistle */
 } SpflVoiceShm;
 
 #endif /* SPFL_VOICE_SHM_H */

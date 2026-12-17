@@ -20,26 +20,19 @@ Powered by [prospero-win](https://github.com/mpereiraesaa/prospero-win), with al
 
 ---
 
-## What's New in v1.2.0
+## What's New in v1.3.0
 
-- **Dual-Game PS5 Hub (`FOOTBALL LIFE 2027` ↔ `eFOOTBALL PES 2021`):**
-  - Switch seamlessly between **SP Football Life 2027** and **eFootball PES 2021** with **`L1 / R1`** from the launcher header.
-  - **Independent Per-Game Settings & Storage:** Separate settings, saves, USB backup folders (`SPFL27_BACKUP` / `PES21_BACKUP`), and USB patch folders (`SPFL27_PATCHES` / `PES21_PATCHES`).
-  - **Per-Game Luxury Themes & Animated Boot Splashes:** Custom Cyan-Emerald theme for *Football Life 2027* and Royal Gold-Crimson theme for *eFootball PES 2021*.
-  - **Refreshed PS5 Home Identity:** New dual `FL 27 / PES 21` icon, true 4K Home screen artwork, clean splash screen, and seamless looping Home screen music.
-- **Built-in Voice Chat (DualSense Mic & Headsets):**
-  - Works with the DualSense built-in microphone, 3.5mm controller headsets, and USB/wireless headsets, with automatic post-match disconnect.
-  - **3 Modes in Settings:** `OFF`, `All Online Matches`, and **`Friendly Rooms Only`** (automatic room detection on both PESBUL and NOBK, plus optional `L1 + R3` quick toggle).
-  - **Dual-Icon HUD:** Separate live indicators for **Your Mic** (Ready / Talking / Muted) and **Opponent Audio** (Ready / Talking / Muted).
-  - Built-in **Test Microphone (DualSense / Headset)** tool in **TOOLS & PATCHES**.
-- **Customizable 4-Way HUD (`FPS & Ping HUD`):**
-  - Choose **`OFF`**, **`FPS + Ping`**, **`Ping Only`**, or **`FPS Only`**.
-- **Smarter USB Patch & Update Installer:**
-  - Supports full game updates, Data Packs, Option Files, and Sider mods from USB with **Smart Skip** for already-installed `.cpk` files.
-  - Built-in **PESBUL** online server support for both games.
+- **Redesigned 4-Tab Settings UI:** Clean, zero-scroll layout (`DISPLAY & GFX` • `ONLINE & SIDER` • `MODS & PATCHES` • `SAVES & SYSTEM`).
+- **LAN Career, Save & Mod Web Control Panel (`:8027`):** Manage Master League saves (compatible with Touchline / FL27 Manager), Option Files (`EDIT00000000`), `.cpk`/`.lua` uploads, live `sider.ini` editing, and `sider.log` viewing from any PC or phone browser over Wi-Fi — stays active during gameplay.
+- **Full DualSense Match Experience:** Kit-aware Light Bar colors, broadcast-style Goal & Whistle controller speaker SFX, Adaptive Triggers persistence, Match FX toggle, and **Night Mode**.
+- **RADV Shader Cache Control:** `ON`, `Auto-Clear on Boot`, or `OFF (Fix Mod Textures)` + real `/data/spfl27/cache/radv` cleaner.
+- **New Mod & Save Tools:** Quick Graphics Presets, Pro Camera Presets, Auto `DpFileList.bin` Generator, Stadium Server Health Checker, Mod Conflict & Sider Log Checker, and silent Master League Auto-Backup on Boot (for both FL 27 and PES 2021).
 
 <details>
-<summary><strong>Previous Releases (v1.1.1 &amp; v1.1.0)</strong></summary>
+<summary><strong>Previous Releases (v1.2.0, v1.1.1 &amp; v1.1.0)</strong></summary>
+
+### v1.2.0
+- Dual-Game PS5 Hub (`FL 27` ↔ `PES 21`) with `L1/R1` switching, per-game settings/themes, built-in Voice Chat (DualSense Mic & Headsets), 4-Way FPS & Ping HUD, and PESBUL online support.
 
 ### v1.1.1
 - Full PESBUL Online & NOBK Online PS5 networking fixes (`nsi.dll` + `ws2_32.dll`), Online UDP Port selector (`5739`–`35000`), and Auto Online Stadium Fix.
@@ -61,7 +54,7 @@ Powered by [prospero-win](https://github.com/mpereiraesaa/prospero-win), with al
 
 ## Putting it on the PS5
 
-1. Download **`PPSA27027-FL27-PES21-PS5-v1.2.0.zip`** from this repo's [Releases](../../releases) page and unzip it (or install/update directly from **ProsperoStore**).
+1. Download **`PPSA27027-FL27-PES21-PS5-v1.3.0.zip`** from this repo's [Releases](../../releases) page and unzip it (or install/update directly from **ProsperoStore**).
 2. Copy the `PPSA27027` folder to `/data/homebrew/PPSA27027` on your PS5 over FTP (keep `0755` permissions on `eboot.bin`, `lapy.elf`, and `.prx` files). ShadowMount+ adds the **FL 27 & PES 21** tile to the Home screen.
 3. Place your game folder(s) in any of these locations:
 

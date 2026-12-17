@@ -199,6 +199,21 @@ static int spfl_audioin_resolve(char *err_msg, size_t err_sz)
     return 0;
 }
 
+/* Upsample 256 mono 16kHz samples -> 768 mono 48kHz samples (exact 16ms frame for DualSense PADSPK) */
+static void spfl_upsample_16k_to_48k_mono(const int16_t *in256, int16_t *out768, int16_t *prev_s)
+{
+    int16_t prev = *prev_s;
+    for (int i = 0; i < 256; i++) {
+        int cur = in256[i];
+        int idx = i * 3;
+        out768[idx + 0] = (int16_t)((prev * 2 + cur) / 3);
+        out768[idx + 1] = (int16_t)((prev + cur * 2) / 3);
+        out768[idx + 2] = (int16_t)cur;
+        prev = (int16_t)cur;
+    }
+    *prev_s = prev;
+}
+
 /* Upsample 256 mono 16kHz samples -> 768 stereo 48kHz samples (exact 16ms frame) */
 static void spfl_upsample_16k_to_48k_stereo(const int16_t *in256, int16_t *out768x2, int16_t *prev_s)
 {
@@ -217,6 +232,72 @@ static void spfl_upsample_16k_to_48k_stereo(const int16_t *in256, int16_t *out76
     *prev_s = prev;
 }
 
+/* Open PS5 AudioOut port according to voice_output:
+ *   0 = DualSense Controller Speaker (SCE_AUDIO_OUT_PORT_TYPE_PADSPK = 4, fallback VOICE -> MAIN)
+ *   1 = Headset / PS5 Auto Voice     (SCE_AUDIO_OUT_PORT_TYPE_VOICE  = 2, fallback MAIN)
+ *   2 = TV / Main Audio              (SCE_AUDIO_OUT_PORT_TYPE_MAIN   = 0)
+ */
+static int spfl_voice_open_output(PwAudioPs5Ops *aops, int voice_output, int32_t vol_gain,
+                                  int *is_mono_out, char *route_label, size_t label_sz)
+{
+    if (is_mono_out) *is_mono_out = 0;
+    if (route_label && label_sz) snprintf(route_label, label_sz, "OFF");
+    if (pw_audio_ps5_platform_ops(aops) != PW_OK || !aops->init || !aops->open)
+        return -1;
+    int irc = aops->init();
+    if (irc < 0 && irc != (int)0x80260001)
+        return -1;
+
+    int32_t uid = 0xff;
+    int have_uid = (sceUserServiceGetInitialUser(&uid) == 0 && uid >= 0);
+    int h = -1;
+    int mono = 0;
+    const char *label = "TV Main";
+
+    if (voice_output == 0 && have_uid) {
+        /* Try DualSense built-in speaker (PADSPK = 4): mono S16 first, then stereo S16 */
+        h = aops->open(uid, 4 /*PADSPK*/, 0, 768, 48000, 0 /*S16_MONO*/);
+        if (h >= 0) {
+            mono = 1;
+            label = "DualSense Speaker";
+        } else {
+            h = aops->open(uid, 4 /*PADSPK*/, 0, 768, 48000, 1 /*S16_STEREO*/);
+            if (h >= 0) {
+                mono = 0;
+                label = "DualSense Speaker";
+            }
+        }
+    }
+    if (h < 0 && (voice_output == 1 || voice_output == 0) && have_uid) {
+        /* Try PS5 Voice Chat port (VOICE = 2): routes to Headset or DualSense automatically */
+        h = aops->open(uid, 2 /*VOICE*/, 0, 768, 48000, 0 /*S16_MONO*/);
+        if (h >= 0) {
+            mono = 1;
+            label = "Headset / PS5 Voice";
+        } else {
+            h = aops->open(uid, 2 /*VOICE*/, 0, 768, 48000, 1 /*S16_STEREO*/);
+            if (h >= 0) {
+                mono = 0;
+                label = "Headset / PS5 Voice";
+            }
+        }
+    }
+    if (h < 0) {
+        /* Fallback / explicit TV Main Audio (MAIN = 0) */
+        h = aops->open(0xff, 0 /*MAIN*/, 0, 768, 48000, 1 /*S16_STEREO*/);
+        mono = 0;
+        label = "TV / Main Audio";
+    }
+    if (h >= 0 && aops->volume) {
+        int32_t vols[8];
+        for (int i = 0; i < 8; i++) vols[i] = vol_gain;
+        aops->volume(h, mono ? 1 : 3, vols);
+    }
+    if (is_mono_out) *is_mono_out = mono;
+    if (route_label && label_sz) snprintf(route_label, label_sz, "%s", h >= 0 ? label : "Unavailable");
+    return h;
+}
+
 static uint64_t spfl_voice_now_ms(void)
 {
     struct timespec ts;
@@ -230,6 +311,7 @@ typedef int (*SpflMicTestUiFn)(const char *title, const char *detail, float leve
 typedef struct SpflMicTestCtx {
     int in_h;
     int out_h;
+    int out_mono;
     PwAudioPs5Ops aops;
     atomic_int stop;
     atomic_int level_pct;
@@ -265,7 +347,11 @@ static void *spfl_mic_test_audio_thread(void *arg)
         }
 
         if (mc->out_h >= 0 && mc->aops.output) {
-            spfl_upsample_16k_to_48k_stereo(dec_pcm, out_pcm, &prev_s);
+            if (mc->out_mono) {
+                spfl_upsample_16k_to_48k_mono(dec_pcm, out_pcm, &prev_s);
+            } else {
+                spfl_upsample_16k_to_48k_stereo(dec_pcm, out_pcm, &prev_s);
+            }
             (void)mc->aops.output(mc->out_h, out_pcm);
         }
         atomic_fetch_add(&mc->frames, 1);
@@ -273,7 +359,8 @@ static void *spfl_mic_test_audio_thread(void *arg)
     return NULL;
 }
 
-static int spfl_voice_run_mic_test(SpflMicTestUiFn ui_fn, void *ctx, char *msg, size_t msg_sz)
+static int spfl_voice_run_mic_test(SpflMicTestUiFn ui_fn, void *ctx, int voice_output, int32_t vol_gain,
+                                   char *msg, size_t msg_sz)
 {
     char err[160] = {0};
     if (spfl_audioin_resolve(err, sizeof(err)) != 0) {
@@ -293,31 +380,27 @@ static int spfl_voice_run_mic_test(SpflMicTestUiFn ui_fn, void *ctx, char *msg, 
     SpflMicTestCtx mc;
     memset(&mc, 0, sizeof(mc));
     mc.in_h = in_h;
-    mc.out_h = -1;
-    if (pw_audio_ps5_platform_ops(&mc.aops) == PW_OK && mc.aops.init && mc.aops.open && mc.aops.init() >= 0) {
-        mc.out_h = mc.aops.open(0xff, 0 /*MAIN*/, 0, 768, 48000, 1 /*S16_STEREO*/);
-        if (mc.out_h >= 0 && mc.aops.volume) {
-            int32_t vols[8];
-            for (int i = 0; i < 8; i++) vols[i] = 0x6000; /* slightly softer to prevent TV echo */
-            mc.aops.volume(mc.out_h, 3, vols);
-        }
-    }
+    char route_label[48] = "TV Main";
+    if (vol_gain <= 0) vol_gain = 0x8000;
+    mc.out_h = spfl_voice_open_output(&mc.aops, voice_output,
+                                      voice_output == 2 ? (vol_gain * 3 / 4) : vol_gain,
+                                      &mc.out_mono, route_label, sizeof(route_label));
 
     pthread_t th;
     int has_th = (pthread_create(&th, NULL, spfl_mic_test_audio_thread, &mc) == 0);
     if (has_th) {
         for (;;) {
             int pct = atomic_load(&mc.level_pct);
-            char detail[128];
+            char detail[160];
             snprintf(detail, sizeof(detail),
-                     "Speak into DualSense Mic  •  Level %d%%  •  16kHz ADPCM  •  O: Stop", pct);
-            if (ui_fn && ui_fn("DualSense Voice Mic Test (Clean RT Thread)", detail, (float)pct / 100.0f, ctx))
+                     "Speak into DualSense Mic  •  Out: %s  •  Level %d%%  •  O: Stop", route_label, pct);
+            if (ui_fn && ui_fn("DualSense Voice Mic & Speaker Test", detail, (float)pct / 100.0f, ctx))
                 break;
             usleep(16000);
         }
         atomic_store(&mc.stop, 1);
         pthread_join(th, NULL);
-        snprintf(msg, msg_sz, "DualSense Mic OK! (%d frames, 16kHz ADPCM clean)", atomic_load(&mc.frames));
+        snprintf(msg, msg_sz, "DualSense Mic OK! Out: %s (%d frames)", route_label, atomic_load(&mc.frames));
     } else {
         snprintf(msg, msg_sz, "Failed to start audio test thread");
     }
@@ -333,6 +416,10 @@ typedef struct SpflVoiceEngine {
     int sock;
     int in_h;
     int out_h;
+    int out_mono;
+    int voice_output;
+    int is_pes21;
+    int ds_triggers;
     int shm_fd;
     SpflVoiceShm *shm;
     PwAudioPs5Ops aops;
@@ -398,6 +485,8 @@ static void *spfl_voice_tx_thread(void *arg)
     uint64_t last_nobk_poll_ms = 0;
     int zero_frames = 0;
     int prev_muted = -1;
+    int prev_lb_state = -1;
+    int triggers_applied = 0;
 
     while (!atomic_load(&ve->stop)) {
         /* Lazy-open DualSense mic after UserService is initialized by Wine/Pad */
@@ -427,7 +516,8 @@ static void *spfl_voice_tx_thread(void *arg)
         } else {
             zero_frames = 0;
         }
-        int is_muted = (zero_frames >= 16);
+        int hw_muted = (zero_frames >= 16);
+        int is_muted = hw_muted || (ve->shm && ve->shm->soft_mute != 0);
         if (ve->shm) ve->shm->mic_muted = is_muted ? 1u : 0u;
 
         float rms = is_muted ? 0.0f : (spfl_hpf_process(mic_pcm, 256, &hpf) * 4.5f);
@@ -441,11 +531,35 @@ static void *spfl_voice_tx_thread(void *arg)
             last_nobk_poll_ms = now;
         }
 
-        /* VAD with 350ms hangover — always update local HUD mic icon even in lobby */
-        int speaking = (!is_muted && rms >= 0.045f);
+        /* VAD with 350ms hangover — raise threshold while DualSense speaker is playing to prevent echo */
+        float vad_thresh = (ve->voice_output == 0 && ve->shm && ve->shm->rx_speaking) ? 0.16f : 0.045f;
+        int speaking = (!is_muted && rms >= vad_thresh);
         if (speaking) last_speak_ms = now;
         int active = (!is_muted && (now - last_speak_ms <= 350));
         if (ve->shm) ve->shm->tx_speaking = active ? 1u : 0u;
+
+        /* Live DualSense Light Bar status + in-game Adaptive Triggers sync */
+        {
+            int lb_state = is_muted ? 3
+                         : (active ? 1
+                         : ((ve->shm && ve->shm->rx_speaking) ? 2 : 0));
+            if (lb_state != prev_lb_state || !triggers_applied) {
+                int32_t ph = spfl_ds_get_active_pad_handle();
+                if (ph >= 0) {
+                    if (!triggers_applied) {
+                        spfl_ds_set_triggers(ph, ve->ds_triggers);
+                        triggers_applied = 1;
+                    }
+                    if (lb_state != prev_lb_state) {
+                        if (lb_state == 3)      spfl_ds_set_lightbar(ph, 230, 25, 35);   /* Muted: Red */
+                        else if (lb_state == 1) spfl_ds_set_lightbar(ph, 30, 235, 90);   /* You speaking: Green */
+                        else if (lb_state == 2) spfl_ds_set_lightbar(ph, 25, 165, 255);  /* Peer speaking: Cyan */
+                        else                    spfl_ds_set_lightbar_theme(ph, ve->is_pes21);
+                        prev_lb_state = lb_state;
+                    }
+                }
+            }
+        }
 
         /* Auto-disconnect Voice Chat 10s after P2P match ends (match-only voice!) */
         uint32_t peer_be = ve->shm ? ve->shm->peer_ipv4_be : 0;
@@ -682,8 +796,17 @@ static void *spfl_voice_rx_thread(void *arg)
     int16_t prev_s = 0;
     uint64_t last_rx_ms = 0;
     uint64_t last_peer_pkt_ms = 0;
+    uint32_t last_vol_idx = ve->shm ? ve->shm->vol_idx : 2u;
 
     while (!atomic_load(&ve->stop)) {
+        if (ve->shm && ve->shm->vol_idx != last_vol_idx && ve->out_h >= 0 && ve->aops.volume) {
+            static const int32_t vtbl[5] = { 0x4000, 0x6000, 0x8000, 0xA000, 0xC000 };
+            last_vol_idx = ve->shm->vol_idx;
+            int32_t g = (last_vol_idx < 5u) ? vtbl[last_vol_idx] : 0x8000;
+            int32_t vols[8];
+            for (int i = 0; i < 8; i++) vols[i] = g;
+            ve->aops.volume(ve->out_h, ve->out_mono ? 1 : 3, vols);
+        }
         struct sockaddr_in src;
         socklen_t slen = sizeof(src);
         ssize_t n = recvfrom(ve->sock, &pkt, sizeof(pkt), 0, (struct sockaddr *)&src, &slen);
@@ -701,7 +824,11 @@ static void *spfl_voice_rx_thread(void *arg)
                 SpflAdpcmState st = { pkt.pred, pkt.idx < 89 ? pkt.idx : 0, 0 };
                 spfl_adpcm_decode(pkt.data, 256, &st, dec_pcm);
                 if (ve->out_h >= 0 && ve->aops.output) {
-                    spfl_upsample_16k_to_48k_stereo(dec_pcm, out_pcm, &prev_s);
+                    if (ve->out_mono) {
+                        spfl_upsample_16k_to_48k_mono(dec_pcm, out_pcm, &prev_s);
+                    } else {
+                        spfl_upsample_16k_to_48k_stereo(dec_pcm, out_pcm, &prev_s);
+                    }
                     (void)ve->aops.output(ve->out_h, out_pcm);
                 }
                 last_rx_ms = now;
@@ -753,7 +880,8 @@ static void spfl_voice_stop(void)
     g_voice.running = 0;
 }
 
-static void spfl_voice_start(const char *prefix_dir, const char *game_dir, int voice_mode)
+static void spfl_voice_start(const char *prefix_dir, const char *game_dir, int voice_mode,
+                             int voice_output, int32_t vol_gain, int is_pes21, int ds_triggers)
 {
     spfl_voice_stop();
     if (!prefix_dir || !prefix_dir[0]) return;
@@ -763,6 +891,9 @@ static void spfl_voice_start(const char *prefix_dir, const char *game_dir, int v
     g_voice.sock = -1;
     g_voice.in_h = -1;
     g_voice.out_h = -1;
+    g_voice.voice_output = voice_output;
+    g_voice.is_pes21 = is_pes21;
+    g_voice.ds_triggers = ds_triggers;
     g_voice.shm_fd = -1;
     if (game_dir && game_dir[0]) {
         snprintf(g_voice.nobk_log_path, sizeof(g_voice.nobk_log_path), "%s/fl27nobk.log", game_dir);
@@ -789,6 +920,11 @@ static void spfl_voice_start(const char *prefix_dir, const char *game_dir, int v
                 g_voice.shm->enabled = 1;
                 g_voice.shm->voice_mode = (voice_mode == 2) ? 2u : 1u;
                 g_voice.shm->room_active = (voice_mode == 2) ? 0u : 1u;
+                g_voice.shm->soft_mute = 0u;
+                g_voice.shm->vol_idx = (vol_gain <= 0x4000) ? 0u
+                                     : (vol_gain <= 0x6000) ? 1u
+                                     : (vol_gain <= 0x8000) ? 2u
+                                     : (vol_gain <= 0xA000) ? 3u : 4u;
             }
         }
         g_voice.shm_fd = fd;
@@ -816,14 +952,9 @@ static void spfl_voice_start(const char *prefix_dir, const char *game_dir, int v
     if (sceUserServiceGetInitialUser(&uid) == 0 && uid >= 0)
         g_voice.in_h = g_audioin.open(uid, 0, 0, 256, 16000, 0);
 
-    if (pw_audio_ps5_platform_ops(&g_voice.aops) == PW_OK && g_voice.aops.init && g_voice.aops.open && g_voice.aops.init() >= 0) {
-        g_voice.out_h = g_voice.aops.open(0xff, 0, 0, 768, 48000, 1);
-        if (g_voice.out_h >= 0 && g_voice.aops.volume) {
-            int32_t vols[8];
-            for (int i = 0; i < 8; i++) vols[i] = 0x8000;
-            g_voice.aops.volume(g_voice.out_h, 3, vols);
-        }
-    }
+    g_voice.out_h = spfl_voice_open_output(&g_voice.aops, voice_output,
+                                           vol_gain > 0 ? vol_gain : 0x8000,
+                                           &g_voice.out_mono, NULL, 0);
 
     atomic_store(&g_voice.stop, 0);
     g_voice.running = 1;
