@@ -20,6 +20,10 @@ Powered by [prospero-win](https://github.com/mpereiraesaa/prospero-win), with al
 
 ---
 
+## What's New in v1.3.1
+
+- **Automatic Sider Stadium Texture Fix (`dt00_x64.cpk`):** Automatically pads `Data/dt00_x64.cpk` by `128 MiB` of zero-bytes on boot when Sider is enabled (instant `ftruncate` with safe write fallback, zero changes to original CPK contents/offsets, runs once only). Fixes the 41.75 MB read truncation limit that caused missing textures on large external Stadium Server FPKs (for both FL 27 and PES 2021). *(Discovery credit: [@giangidic86](https://github.com/darkxex/ps5-homebrew-catalog/discussions/1739))*
+
 ## What's New in v1.3.0
 
 - **Redesigned 4-Tab Settings UI:** Clean, zero-scroll layout (`DISPLAY & GFX` • `ONLINE & SIDER` • `MODS & PATCHES` • `SAVES & SYSTEM`).
@@ -54,7 +58,7 @@ Powered by [prospero-win](https://github.com/mpereiraesaa/prospero-win), with al
 
 ## Putting it on the PS5
 
-1. Download **`PPSA27027-FL27-PES21-PS5-v1.3.0.zip`** from this repo's [Releases](../../releases) page and unzip it (or install/update directly from **ProsperoStore**).
+1. Download **`PPSA27027-FL27-PES21-PS5-v1.3.1.zip`** from this repo's [Releases](../../releases) page and unzip it (or install/update directly from **ProsperoStore**).
 2. Copy the `PPSA27027` folder to `/data/homebrew/PPSA27027` on your PS5 over FTP (keep `0755` permissions on `eboot.bin`, `lapy.elf`, and `.prx` files). ShadowMount+ adds the **FL 27 & PES 21** tile to the Home screen.
 3. Place your game folder(s) in any of these locations:
 

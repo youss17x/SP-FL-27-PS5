@@ -1423,6 +1423,57 @@ static void install_sider_loader(const char *app, const char *prefix_dir)
     }
 }
 
+/* Auto-fix Sider external stadium FPK read truncation on PS5/Wine:
+ * Sider redirects LiveCPK reads via dt00_x64.cpk's handle; if dt00_x64.cpk is at its
+ * stock size (~200.5 MB), Wine/FreeBSD clamps reads past EOF at ~41.75 MB, truncating
+ * large Stadium Server FPKs and causing missing stadium textures. Appending 128 MiB of
+ * zero-byte padding (to ~334.7 MB) leaves all CPK contents/offsets untouched and allows
+ * large external stadium FPKs to load cleanly. (Discovery credit: @giangidic86) */
+static void spfl_ensure_sider_cpk_padding(const char *game_dir)
+{
+    if (!game_dir || !game_dir[0]) return;
+    static const off_t kMinStock  = (off_t)(150ULL * 1024ULL * 1024ULL);
+    static const off_t kTargetMin = (off_t)(310ULL * 1024ULL * 1024ULL);
+    static const off_t kPadBytes  = (off_t)(128ULL * 1024ULL * 1024ULL);
+
+    char cpk[SPFL_PATH];
+    struct stat st;
+    snprintf(cpk, sizeof(cpk), "%s/Data/dt00_x64.cpk", game_dir);
+    if (stat(cpk, &st) != 0 || !S_ISREG(st.st_mode)) {
+        snprintf(cpk, sizeof(cpk), "%s/data/dt00_x64.cpk", game_dir);
+        if (stat(cpk, &st) != 0 || !S_ISREG(st.st_mode)) return;
+    }
+    if (st.st_size < kMinStock || st.st_size >= kTargetMin) return;
+
+    int fd = open(cpk, O_RDWR);
+    if (fd < 0) return;
+
+    off_t new_size = st.st_size + kPadBytes;
+    int ok = (ftruncate(fd, new_size) == 0);
+    if (ok) {
+        struct stat st2;
+        if (fstat(fd, &st2) != 0 || st2.st_size < new_size) ok = 0;
+    }
+    if (!ok) {
+        if (lseek(fd, 0, SEEK_END) == st.st_size) {
+            size_t chunk = 1024u * 1024u;
+            uint8_t *zeros = (uint8_t *)calloc(1, chunk);
+            if (zeros) {
+                off_t rem = kPadBytes;
+                while (rem > 0) {
+                    size_t w = (rem > (off_t)chunk) ? chunk : (size_t)rem;
+                    ssize_t n = write(fd, zeros, w);
+                    if (n <= 0) break;
+                    rem -= (off_t)n;
+                }
+                if (rem > 0) (void)ftruncate(fd, st.st_size);
+                free(zeros);
+            }
+        }
+    }
+    close(fd);
+}
+
 static int prepare_for_play(const char *root, const char *app, const char *game_dir,
                             const SpflConfig *cfg, char *err, size_t err_size)
 {
@@ -1462,7 +1513,10 @@ static int prepare_for_play(const char *root, const char *app, const char *game_
         }
     }
     install_sider_loader(app, prefix_dir);
-    if (cfg->sider_on) spfl_deploy_dualsense_lua(game_dir);
+    if (cfg->sider_on) {
+        spfl_deploy_dualsense_lua(game_dir);
+        spfl_ensure_sider_cpk_padding(game_dir);
+    }
     sider_sync_online_mode(game_dir, cfg->online_mode, is_pes21);
     if (!is_pes21) spfl_sync_sys_ini(root, game_dir, use_pesbul);
     else           spfl_sync_cpy_ini(root, game_dir, pes21_pesbul);
