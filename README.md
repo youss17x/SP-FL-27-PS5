@@ -20,6 +20,15 @@ Powered by [prospero-win](https://github.com/mpereiraesaa/prospero-win), with al
 
 ---
 
+## What's New in v1.3.2
+
+- **NOBK Online Font Fix ([#7](https://github.com/youss17x/SP-FL-27-PS5/issues/7)):** Auto-installs Arial-compatible fonts (`Liberation Sans`) on boot so the NOBK Online menu renders at normal readable size.
+- **PESBUL Online UCRT Fix ([#6](https://github.com/youss17x/SP-FL-27-PS5/issues/6)):** Auto-installs native UCRT DLLs and `FL_2027_Online.exe` overrides in PESBUL mode, fixing match disconnections and controller input (works even on the default UDP port).
+- **DualSense Adaptive Triggers:** Default set to `OFF`, disabled in launcher UI, and softened to ultra-light (`1/8`) when enabled in-game.
+- **New `ABOUT` Tab:** Added an About tab in Settings with GitHub Issues & Ko-fi QR codes.
+
+*Thanks to [@l3sp4ul](https://github.com/l3sp4ul) for the #6 and #7 fixes!*
+
 ## What's New in v1.3.1
 
 - **Automatic Sider Stadium Texture Fix (`dt00_x64.cpk`):** Automatically pads `Data/dt00_x64.cpk` by `128 MiB` of zero-bytes on boot when Sider is enabled (instant `ftruncate` with safe write fallback, zero changes to original CPK contents/offsets, runs once only). Fixes the 41.75 MB read truncation limit that caused missing textures on large external Stadium Server FPKs (for both FL 27 and PES 2021). *(Discovery credit: [@giangidic86](https://github.com/darkxex/ps5-homebrew-catalog/discussions/1739))*

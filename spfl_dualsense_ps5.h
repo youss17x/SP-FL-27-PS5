@@ -97,13 +97,13 @@ static inline void spfl_ds_set_triggers(int32_t handle, int mode)
     memset(&p, 0, sizeof(p));
     p.mask = 0x03; /* L2 | R2 */
     if (mode == 1) {
-        /* Light: smooth progressive tension */
+        /* Light: ultra-light minimum tactile tension (strength 1/8) */
         p.command[0].mode = 1; /* FEEDBACK */
-        p.command[0].data[0] = 4; /* L2 start pos (0..9) */
-        p.command[0].data[1] = 2; /* L2 strength (1..8) */
+        p.command[0].data[0] = 5; /* L2 start pos (0..9) */
+        p.command[0].data[1] = 1; /* L2 minimum strength (1/8) */
         p.command[1].mode = 1; /* FEEDBACK */
-        p.command[1].data[0] = 3; /* R2 start pos */
-        p.command[1].data[1] = 2; /* R2 strength */
+        p.command[1].data[0] = 4; /* R2 start pos */
+        p.command[1].data[1] = 1; /* R2 minimum strength (1/8) */
     } else if (mode == 2) {
         /* Strong: firm pro tension */
         p.command[0].mode = 1; /* FEEDBACK */

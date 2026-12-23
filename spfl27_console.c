@@ -114,6 +114,7 @@ enum {
     TAB_ONLINE_SIDER,
     TAB_MODS,
     TAB_SYSTEM,
+    TAB_ABOUT,
     TAB_COUNT
 };
 
@@ -202,6 +203,7 @@ static uint32_t *g_bg_pes21_pixels;
 static char g_lan_ip[32] = "";
 
 #include "spfl_dualsense_ps5.h"
+#include "spfl_qr_codes.h"
 
 static const int32_t g_voice_vol_gains[5] = { 0x4000, 0x6000, 0x8000, 0xA000, 0xC000 };
 static const char *const g_voice_vol_labels[5] = { "50%", "75%", "100% (Default)", "125%", "150% (Boost)" };
@@ -1001,7 +1003,7 @@ static void default_config(SpflConfig *cfg)
     cfg->voice_chat = 1;
     cfg->voice_output = 0;
     cfg->voice_volume = 2;
-    cfg->ds_triggers = 1;
+    cfg->ds_triggers = 0;
     cfg->sider_on = 1;
     cfg->bgm_mode = 0;
 }
@@ -1102,8 +1104,8 @@ static void load_saved_config(const char *root, int game, SpflConfig *cfg)
         else if (strstr(s, "voice_volume=1")) cfg->voice_volume = 1;
         else if (strstr(s, "voice_volume=3")) cfg->voice_volume = 3;
         else if (strstr(s, "voice_volume=4")) cfg->voice_volume = 4;
-        cfg->ds_triggers = 1; /* Default: Light Adaptive Triggers */
-        if (strstr(s, "ds_triggers=0"))       cfg->ds_triggers = 0;
+        cfg->ds_triggers = 0; /* Default: OFF (optional Light / Strong in Settings) */
+        if (strstr(s, "ds_triggers=1"))       cfg->ds_triggers = 1;
         else if (strstr(s, "ds_triggers=2"))  cfg->ds_triggers = 2;
         if (strstr(s, "ds_match_fx=1"))       cfg->ds_match_fx = 1;
         else if (strstr(s, "ds_match_fx=2"))  cfg->ds_match_fx = 2;
@@ -1474,6 +1476,107 @@ static void spfl_ensure_sider_cpk_padding(const char *game_dir)
     close(fd);
 }
 
+/* Auto-populate C:\Windows\Fonts\arial*.ttf from Wine's bundled SIL-OFL Liberation Sans
+ * (metric-compatible with Arial) so ImGui/DirectWrite overlays such as NOBK Online load a
+ * readable font instead of falling back to tiny 13px ProggyClean. Only copies when missing,
+ * preserving any user-supplied Windows arial.ttf. (Discovery credit: @l3sp4ul, Issue #7) */
+static void spfl_ensure_core_fonts(const char *app, const char *prefix_dir)
+{
+    static const struct { const char *src; const char *dst; } fonts[4] = {
+        { "LiberationSans-Regular.ttf",    "arial.ttf"   },
+        { "LiberationSans-Bold.ttf",       "arialbd.ttf" },
+        { "LiberationSans-Italic.ttf",     "ariali.ttf"  },
+        { "LiberationSans-BoldItalic.ttf", "arialbi.ttf" },
+    };
+    char fonts_dir[SPFL_PATH], sp[SPFL_PATH], dp[SPFL_PATH];
+    snprintf(fonts_dir, sizeof(fonts_dir), "%s/drive_c/windows/Fonts", prefix_dir);
+    mkdirs(fonts_dir);
+    for (int i = 0; i < 4; i++) {
+        snprintf(dp, sizeof(dp), "%s/%s", fonts_dir, fonts[i].dst);
+        if (file_exists(dp)) continue;
+        snprintf(sp, sizeof(sp), "%s/win/wine/share/wine/fonts/%s", app, fonts[i].src);
+        size_t len = 0;
+        uint8_t *data = read_whole_file(sp, 2u << 20, &len);
+        if (data && len > 0) {
+            (void)write_whole_file(dp, data, len);
+        }
+        free(data);
+    }
+}
+
+/* Auto-install native x64 UCRT DLLs + AppDefaults overrides for PESBUL Online
+ * (FL_2027_Online.exe) to fix online match disconnections and unresponsive controller
+ * inputs without affecting Offline or NOBK Online modes. (Discovery credit: @l3sp4ul, Issue #6) */
+static void spfl_ensure_pesbul_ucrt(const char *app, const char *prefix_dir)
+{
+    static const char *const dlls[16] = {
+        "ucrtbase.dll",
+        "api-ms-win-crt-conio-l1-1-0.dll",
+        "api-ms-win-crt-convert-l1-1-0.dll",
+        "api-ms-win-crt-environment-l1-1-0.dll",
+        "api-ms-win-crt-filesystem-l1-1-0.dll",
+        "api-ms-win-crt-heap-l1-1-0.dll",
+        "api-ms-win-crt-locale-l1-1-0.dll",
+        "api-ms-win-crt-math-l1-1-0.dll",
+        "api-ms-win-crt-multibyte-l1-1-0.dll",
+        "api-ms-win-crt-private-l1-1-0.dll",
+        "api-ms-win-crt-process-l1-1-0.dll",
+        "api-ms-win-crt-runtime-l1-1-0.dll",
+        "api-ms-win-crt-stdio-l1-1-0.dll",
+        "api-ms-win-crt-string-l1-1-0.dll",
+        "api-ms-win-crt-time-l1-1-0.dll",
+        "api-ms-win-crt-utility-l1-1-0.dll",
+    };
+    char sys32[SPFL_PATH], sp[SPFL_PATH], dp[SPFL_PATH];
+    snprintf(sys32, sizeof(sys32), "%s/drive_c/windows/system32", prefix_dir);
+    mkdirs(sys32);
+    for (int i = 0; i < 16; i++) {
+        snprintf(dp, sizeof(dp), "%s/%s", sys32, dlls[i]);
+        if (file_exists(dp)) continue;
+        snprintf(sp, sizeof(sp), "%s/runtime/ucrt/%s", app, dlls[i]);
+        size_t len = 0;
+        uint8_t *data = read_whole_file(sp, 4u << 20, &len);
+        if (data && len > 0) {
+            (void)write_whole_file(dp, data, len);
+        }
+        free(data);
+    }
+
+    /* Ensure FL_2027_Online.exe AppDefaults DllOverrides exist in user.reg */
+    char ureg[SPFL_PATH];
+    snprintf(ureg, sizeof(ureg), "%s/user.reg", prefix_dir);
+    size_t rlen = 0;
+    uint8_t *rbuf = read_whole_file(ureg, 8u << 20, &rlen);
+    if (!rbuf) return;
+    static const char kHdr[] = "[Software\\\\Wine\\\\AppDefaults\\\\FL_2027_Online.exe\\\\DllOverrides]";
+    if (!strstr((const char *)rbuf, kHdr)) {
+        static const char kPatch[] =
+            "\n[Software\\\\Wine\\\\AppDefaults\\\\FL_2027_Online.exe\\\\DllOverrides]\n"
+            "\"api-ms-win-crt-conio-l1-1-0\"=\"native,builtin\"\n"
+            "\"api-ms-win-crt-convert-l1-1-0\"=\"native,builtin\"\n"
+            "\"api-ms-win-crt-environment-l1-1-0\"=\"native,builtin\"\n"
+            "\"api-ms-win-crt-filesystem-l1-1-0\"=\"native,builtin\"\n"
+            "\"api-ms-win-crt-heap-l1-1-0\"=\"native,builtin\"\n"
+            "\"api-ms-win-crt-locale-l1-1-0\"=\"native,builtin\"\n"
+            "\"api-ms-win-crt-math-l1-1-0\"=\"native,builtin\"\n"
+            "\"api-ms-win-crt-multibyte-l1-1-0\"=\"native,builtin\"\n"
+            "\"api-ms-win-crt-private-l1-1-0\"=\"native,builtin\"\n"
+            "\"api-ms-win-crt-process-l1-1-0\"=\"native,builtin\"\n"
+            "\"api-ms-win-crt-runtime-l1-1-0\"=\"native,builtin\"\n"
+            "\"api-ms-win-crt-stdio-l1-1-0\"=\"native,builtin\"\n"
+            "\"api-ms-win-crt-string-l1-1-0\"=\"native,builtin\"\n"
+            "\"api-ms-win-crt-time-l1-1-0\"=\"native,builtin\"\n"
+            "\"api-ms-win-crt-utility-l1-1-0\"=\"native,builtin\"\n"
+            "\"ucrtbase\"=\"native,builtin\"\n";
+        int fd = open(ureg, O_WRONLY | O_APPEND);
+        if (fd >= 0) {
+            (void)write(fd, kPatch, sizeof(kPatch) - 1u);
+            close(fd);
+        }
+    }
+    free(rbuf);
+}
+
 static int prepare_for_play(const char *root, const char *app, const char *game_dir,
                             const SpflConfig *cfg, char *err, size_t err_size)
 {
@@ -1494,6 +1597,7 @@ static int prepare_for_play(const char *root, const char *app, const char *game_
             return -1;
         }
     }
+    spfl_ensure_core_fonts(app, prefix_dir);
 
     int is_pes21   = (cfg->active_game == GAME_PES21);
     int use_pesbul = (!is_pes21 && cfg->online_mode == 2);
@@ -1511,6 +1615,7 @@ static int prepare_for_play(const char *root, const char *app, const char *game_
             snprintf(err, err_size, "FL_2027_Online.exe not found (Install PESBUL first)");
             return -1;
         }
+        spfl_ensure_pesbul_ucrt(app, prefix_dir);
     }
     install_sider_loader(app, prefix_dir);
     if (cfg->sider_on) {
@@ -2060,7 +2165,8 @@ static int tab_row_count(int tab)
     if (tab == TAB_DISPLAY)      return GFX_ROW_COUNT;
     if (tab == TAB_ONLINE_SIDER) return ONL_ROW_COUNT;
     if (tab == TAB_MODS)         return MOD_ROW_COUNT;
-    return SYS_ROW_COUNT;
+    if (tab == TAB_SYSTEM)       return SYS_ROW_COUNT;
+    return 2; /* TAB_ABOUT: 0 = GitHub Issues QR, 1 = Ko-fi Support QR */
 }
 
 typedef struct SpflTheme {
@@ -2133,7 +2239,8 @@ static void draw_setting_row(SpflCanvas *c, const SpflFont *font, const SpflThem
     draw_text(c, font, 24.0f, (int)(x + 34.0f), base_y,
               sel ? rgba(255, 255, 255, 255) : rgba(210, 224, 236, 228), name, 0);
 
-    /* Sleek rounded value pill on the right */
+    /* Sleek rounded value pill on the right (omitted when val is NULL/empty) */
+    if (!val || !val[0]) return;
     float pill_w = is_action ? 168.0f : 330.0f;
     float pill_h = h - 14.0f;
     float pill_x = x + w - pill_w - 16.0f;
@@ -2177,6 +2284,7 @@ static void render_settings(SpflCanvas *c, const SpflFont *font, int tab, int ro
         "ONLINE & SIDER",
         "MODS & PATCHES",
         "SAVES & SYSTEM",
+        "ABOUT",
     };
     int is_pes21 = (cfg->active_game == GAME_PES21);
     SpflTheme th = spfl_get_theme(is_pes21);
@@ -2203,7 +2311,7 @@ static void render_settings(SpflCanvas *c, const SpflFont *font, int tab, int ro
     draw_round_rect(c, bar_x + 1240.0f - 54.0f, ty + 10.0f, 54.0f, 38.0f, 12.0f, rgba(255, 255, 255, 28));
     draw_text(c, font, 20.0f, (int)(bar_x + 1240.0f - 27.0f), (int)(ty + 36.0f), rgba(235, 242, 248, 240), "R1", 1);
 
-    float tx0 = bar_x + 70.0f, tw = 263.0f, tgap = 16.0f;
+    float tx0 = bar_x + 70.0f, tw = 210.0f, tgap = 12.5f;
     for (int t = 0; t < TAB_COUNT; t++) {
         float x = tx0 + (float)t * (tw + tgap);
         int active = (t == tab);
@@ -2213,7 +2321,7 @@ static void render_settings(SpflCanvas *c, const SpflFont *font, int tab, int ro
             draw_round_frame(c, x, ty, tw, th_h, 29.0f, 2.4f, th.accent_a, th.accent_b);
         else
             draw_round_frame(c, x, ty, tw, th_h, 29.0f, 1.2f, rgba(255, 255, 255, 34), rgba(255, 255, 255, 34));
-        draw_text(c, font, 20.5f, (int)(x + tw * 0.5f), (int)(ty + 36.0f),
+        draw_text(c, font, 19.0f, (int)(x + tw * 0.5f), (int)(ty + 36.0f),
                   active ? rgba(255, 255, 255, 255) : rgba(175, 192, 208, 205), tab_names[t], 1);
     }
 
@@ -2367,6 +2475,102 @@ static void render_settings(SpflCanvas *c, const SpflFont *font, int tab, int ro
             draw_round_frame(c, px + 28.0f, py + ph - 72.0f, pw - 56.0f, 50.0f, 14.0f, 1.2f, th.accent_a, th.accent_b);
             draw_text(c, font, 22.0f, 960, (int)(py + ph - 40.0f), th.val_sel_col, tool_msg, 1);
         }
+    } else if (tab == TAB_ABOUT) {
+        int qr_sel = (row == 1) ? 1 : 0;
+
+        /* Unified Hero Port Banner (no duplicate developer info) */
+        draw_round_rect(c, px + 28.0f, py + 20.0f, pw - 56.0f, 120.0f, 18.0f, th.row_sel_bg);
+        draw_round_frame(c, px + 28.0f, py + 20.0f, pw - 56.0f, 120.0f, 18.0f, 2.0f, th.accent_a, th.accent_b);
+        draw_text(c, font, 30.0f, 960, (int)(py + 58.0f), rgba(255, 255, 255, 255),
+                  "SP FOOTBALL LIFE 2027 & PES 2021  •  PS5 PORT  v1.3.2", 1);
+        draw_text(c, font, 22.0f, 960, (int)(py + 94.0f), th.val_sel_col,
+                  "By Youss17   •   GitHub: @youss17x   •   X / Twitter: @Youss17x", 1);
+        draw_text(c, font, 18.5f, 960, (int)(py + 125.0f), rgba(212, 224, 236, 230),
+                  "4K / 120 FPS Frame Gen  •  DualSense FX  •  Sider  •  NOBK & PESBUL Online  •  Voice Chat  •  LAN Web Panel", 1);
+
+        /* Bottom Split: Left Selector + Details | Right Single Focused QR Code */
+        float lx = px + 28.0f, lw = 620.0f, cy0 = py + 164.0f, ch = 516.0f;
+        float rx = lx + lw + 24.0f, rw = pw - 56.0f - lw - 24.0f;
+
+        draw_section_header(c, font, &th, lx, cy0 + 8.0f, lw, "SELECT QR CODE");
+        draw_setting_row(c, font, &th, lx, cy0 + 24.0f, lw, 64.0f, qr_sel == 0,
+                         "Report Issues on GitHub", NULL, 1);
+        draw_setting_row(c, font, &th, lx, cy0 + 98.0f, lw, 64.0f, qr_sel == 1,
+                         "Support the Developer (Ko-fi)", NULL, 1);
+
+        /* Context Details Card for Selected QR */
+        float dx0 = lx, dy0 = cy0 + 182.0f, dh = ch - 182.0f;
+        draw_round_rect(c, dx0, dy0, lw, dh, 18.0f, th.row_bg);
+        draw_round_frame(c, dx0, dy0, lw, dh, 18.0f, 1.4f,
+                         rgba(255, 255, 255, 36), rgba(255, 255, 255, 36));
+        if (qr_sel == 0) {
+            draw_text(c, font, 24.0f, (int)(dx0 + 28.0f), (int)(dy0 + 50.0f), rgba(255, 255, 255, 252),
+                      "Report Bugs & Port Issues", 0);
+            draw_text(c, font, 20.5f, (int)(dx0 + 28.0f), (int)(dy0 + 96.0f), rgba(212, 224, 236, 235),
+                      "Found a bug, crash, or mod/online problem in this PS5 port?", 0);
+            draw_text(c, font, 20.5f, (int)(dx0 + 28.0f), (int)(dy0 + 128.0f), rgba(212, 224, 236, 235),
+                      "Scan the QR code on the right to open GitHub Issues.", 0);
+            draw_round_rect(c, dx0 + 24.0f, dy0 + 162.0f, lw - 48.0f, 48.0f, 12.0f, th.banner_bg);
+            draw_round_frame(c, dx0 + 24.0f, dy0 + 162.0f, lw - 48.0f, 48.0f, 12.0f, 1.3f, th.accent_a, th.accent_b);
+            draw_text(c, font, 20.5f, (int)(dx0 + lw * 0.5f), (int)(dy0 + 193.0f), th.val_sel_col,
+                      "github.com/youss17x/SP-FL-27-PS5/issues", 1);
+            draw_text(c, font, 19.0f, (int)(dx0 + 28.0f), (int)(dy0 + 252.0f), th.hint_col,
+                      "Please include your PS5 firmware, game (FL 27 / PES 21),", 0);
+            draw_text(c, font, 19.0f, (int)(dx0 + 28.0f), (int)(dy0 + 282.0f), th.hint_col,
+                      "Sider / Online mode & steps to reproduce.", 0);
+        } else {
+            draw_text(c, font, 24.0f, (int)(dx0 + 28.0f), (int)(dy0 + 50.0f), rgba(255, 255, 255, 252),
+                      "Support Future PS5 Ports", 0);
+            draw_text(c, font, 20.5f, (int)(dx0 + 28.0f), (int)(dy0 + 96.0f), rgba(212, 224, 236, 235),
+                      "Enjoying Football Life 2027 & PES 2021 on PlayStation 5?", 0);
+            draw_text(c, font, 20.5f, (int)(dx0 + 28.0f), (int)(dy0 + 128.0f), rgba(212, 224, 236, 235),
+                      "Scan the QR code on the right to support updates & new ports.", 0);
+            draw_round_rect(c, dx0 + 24.0f, dy0 + 162.0f, lw - 48.0f, 48.0f, 12.0f, th.banner_bg);
+            draw_round_frame(c, dx0 + 24.0f, dy0 + 162.0f, lw - 48.0f, 48.0f, 12.0f, 1.3f, th.accent_b, th.accent_a);
+            draw_text(c, font, 22.0f, (int)(dx0 + lw * 0.5f), (int)(dy0 + 193.0f), th.val_sel_col,
+                      "ko-fi.com/youss17x", 1);
+            draw_text(c, font, 19.5f, (int)(dx0 + 28.0f), (int)(dy0 + 252.0f), th.hint_col,
+                      "Every contribution helps keep PS5 ports free & maintained.", 0);
+            draw_text(c, font, 19.5f, (int)(dx0 + 28.0f), (int)(dy0 + 282.0f), th.hint_col,
+                      "Thank you for your support!", 0);
+        }
+
+        /* Right Panel: Single Large Focused QR Code */
+        draw_round_rect(c, rx, cy0, rw, ch, 20.0f, th.row_bg);
+        draw_round_frame(c, rx, cy0, rw, ch, 20.0f, 2.0f,
+                         qr_sel == 0 ? th.accent_a : th.accent_b,
+                         qr_sel == 0 ? th.accent_b : th.accent_a);
+        draw_text(c, font, 24.0f, (int)(rx + rw * 0.5f), (int)(cy0 + 50.0f), rgba(255, 255, 255, 255),
+                  qr_sel == 0 ? "GITHUB ISSUES" : "SUPPORT ON KO-FI", 1);
+        {
+            float box = 296.0f;
+            float qx = rx + (rw - box) * 0.5f, qy = cy0 + 82.0f;
+            draw_round_rect(c, qx, qy, box, box, 18.0f, rgba(255, 255, 255, 255));
+            const char *const *qr_rows = (qr_sel == 0) ? SPFL_QR_ISSUES : SPFL_QR_KOFI;
+            int qr_n  = (qr_sel == 0) ? SPFL_QR_ISSUES_N : SPFL_QR_KOFI_N;
+            int cell  = (qr_sel == 0) ? 7 : 9; /* 231px or 225px inside 296px box */
+            int qsize = qr_n * cell;
+            int ox = (int)(qx + (box - (float)qsize) * 0.5f);
+            int oy = (int)(qy + (box - (float)qsize) * 0.5f);
+            uint32_t blk = rgba(10, 14, 20, 255);
+            for (int r = 0; r < qr_n; r++) {
+                for (int col = 0; col < qr_n; col++) {
+                    if (qr_rows[r][col] == '#') {
+                        int px0 = ox + col * cell, py0 = oy + r * cell;
+                        for (int dy = 0; dy < cell; dy++) {
+                            uint32_t *dst = c->px + (py0 + dy) * c->stride + px0;
+                            for (int dx = 0; dx < cell; dx++) dst[dx] = blk;
+                        }
+                    }
+                }
+            }
+        }
+        draw_text(c, font, 21.0f, (int)(rx + rw * 0.5f), (int)(cy0 + 420.0f), rgba(224, 236, 248, 245),
+                  "Scan with your phone camera", 1);
+        draw_text(c, font, 20.5f, (int)(rx + rw * 0.5f), (int)(cy0 + 458.0f), th.val_sel_col,
+                  qr_sel == 0 ? "github.com/youss17x/SP-FL-27-PS5/issues" : "ko-fi.com/youss17x", 1);
+        draw_text(c, font, 17.5f, (int)(rx + rw * 0.5f), (int)(cy0 + 492.0f), th.hint_col,
+                  qr_sel == 0 ? "1 of 2  •  Use UP / DOWN to switch" : "2 of 2  •  Use UP / DOWN to switch", 1);
     } else {
         /* System Health Check Banner (Game-Aware & Themed) */
         int has_game = game_dir[0] != 0;
@@ -2533,8 +2737,7 @@ static void adjust_setting(SpflConfig *cfg, SpflSiderState *sider, int tab, int 
             break;
         case GFX_ROW_TRIGGERS:
             cfg->ds_triggers = (cfg->ds_triggers + dir + 3) % 3;
-            if (g_pad_status == PW_OK && g_pad.opened && g_pad.pad_handle >= 0)
-                spfl_ds_set_triggers(g_pad.pad_handle, cfg->ds_triggers);
+            /* Keep triggers OFF inside launcher UI; applied only once in-game */
             break;
         case GFX_ROW_MATCH_FX:
             cfg->ds_match_fx = (cfg->ds_match_fx + dir + 3) % 3;
@@ -2544,7 +2747,6 @@ static void adjust_setting(SpflConfig *cfg, SpflSiderState *sider, int tab, int 
             spfl_ds_set_night_mode(cfg->ds_night_mode);
             if (g_pad_status == PW_OK && g_pad.opened && g_pad.pad_handle >= 0) {
                 spfl_ds_set_lightbar_theme(g_pad.pad_handle, cfg->active_game == GAME_PES21);
-                spfl_ds_set_triggers(g_pad.pad_handle, cfg->ds_triggers);
             }
             break;
         case GFX_ROW_QUICK_LAUNCH:
@@ -2911,7 +3113,7 @@ void spfl27_console_run(const char *root, const char *app, void (*play_fn)(const
     spfl_ds_set_night_mode(cfgs[active_game].ds_night_mode);
     spfl_ds_sfx_start();
     if (g_pad_status == PW_OK && g_pad.opened && g_pad.pad_handle >= 0) {
-        spfl_ds_set_triggers(g_pad.pad_handle, cfgs[active_game].ds_triggers);
+        spfl_ds_set_triggers(g_pad.pad_handle, 0); /* Keep triggers OFF in launcher UI */
         spfl_ds_set_lightbar_theme(g_pad.pad_handle, active_game == GAME_PES21);
     }
     snprintf(font_path, sizeof(font_path), "%s/runtime/font.ttf", app);
@@ -2968,11 +3170,11 @@ void spfl27_console_run(const char *root, const char *app, void (*play_fn)(const
                 if (set_tab == TAB_ONLINE_SIDER) sider_state_load(cur_game_dir, &sider);
                 spfl_ds_sfx_play(SPFL_SFX_SWITCH);
                 dirty = 1;
-            } else if (pressed & PAD_UP) {
+            } else if ((pressed & PAD_UP) && rcount > 1) {
                 set_row = (set_row + rcount - 1) % rcount;
                 spfl_ds_sfx_play(SPFL_SFX_MOVE);
                 dirty = 1;
-            } else if (pressed & PAD_DOWN) {
+            } else if ((pressed & PAD_DOWN) && rcount > 1) {
                 set_row = (set_row + 1) % rcount;
                 spfl_ds_sfx_play(SPFL_SFX_MOVE);
                 dirty = 1;
@@ -3085,8 +3287,6 @@ void spfl27_console_run(const char *root, const char *app, void (*play_fn)(const
                 spfl_bridge_set_context(root, cur_game_dir, active_game == GAME_PES21);
                 sider_state_load(cur_game_dir, &sider);
                 save_active_game(root, active_game);
-                if (g_pad_status == PW_OK && g_pad.opened && g_pad.pad_handle >= 0)
-                    spfl_ds_set_triggers(g_pad.pad_handle, cur_cfg->ds_triggers);
                 spfl_ds_sfx_play(SPFL_SFX_SWITCH);
                 status_msg[0] = 0;
                 dirty = 1;
