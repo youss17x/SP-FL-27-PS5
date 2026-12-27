@@ -2482,7 +2482,7 @@ static void render_settings(SpflCanvas *c, const SpflFont *font, int tab, int ro
         draw_round_rect(c, px + 28.0f, py + 20.0f, pw - 56.0f, 120.0f, 18.0f, th.row_sel_bg);
         draw_round_frame(c, px + 28.0f, py + 20.0f, pw - 56.0f, 120.0f, 18.0f, 2.0f, th.accent_a, th.accent_b);
         draw_text(c, font, 30.0f, 960, (int)(py + 58.0f), rgba(255, 255, 255, 255),
-                  "SP FOOTBALL LIFE 2027 & PES 2021  •  PS5 PORT  v1.3.2", 1);
+                  "SP FOOTBALL LIFE 2027 & PES 2021  •  PS5 PORT  v1.3.3", 1);
         draw_text(c, font, 22.0f, 960, (int)(py + 94.0f), th.val_sel_col,
                   "By Youss17   •   GitHub: @youss17x   •   X / Twitter: @Youss17x", 1);
         draw_text(c, font, 18.5f, 960, (int)(py + 125.0f), rgba(212, 224, 236, 230),
