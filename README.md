@@ -20,6 +20,11 @@ Powered by [prospero-win](https://github.com/mpereiraesaa/prospero-win), with al
 
 ---
 
+## What's New in v1.3.3
+
+- **PS5 Firmware `14.00 – 14.42` Support:** Updated the bundled `lapy.elf` elevation helper for `PPSA27027` with `14.00 – 14.42` kernel offsets, fixing the startup exit on `FW 14.xx`.
+- **Full `kstuff-ng v1.06 + SUD` Compatibility:** Works on `FW 14.00 – 14.42` alongside [`kstuff-v1.06-sud-test.elf`](https://github.com/youss17x/kstuff-ng/releases/tag/v1.06-sud-test).
+
 ## What's New in v1.3.2
 
 - **NOBK Online Font Fix ([#7](https://github.com/youss17x/SP-FL-27-PS5/issues/7)):** Auto-installs Arial-compatible fonts (`Liberation Sans`) on boot so the NOBK Online menu renders at normal readable size.
