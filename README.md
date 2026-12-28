@@ -20,10 +20,15 @@ Powered by [prospero-win](https://github.com/mpereiraesaa/prospero-win), with al
 
 ---
 
+## What's New in v1.3.4
+
+- **Match 30 Hz Frame-Limiter Fix ([#14](https://github.com/youss17x/SP-FL-27-PS5/issues/14)):** Fixed DXVK engaging an implicit ~30 Hz frame-rate limiter during matches when **In-Game FPS = 60** is selected (`dxgi.maxFrameRate = -1` and explicit `dxgi.syncInterval` in `/data/spfl27/dxvk.conf`, active even when AF16 is OFF).
+- **Updated `kstuff-ng` FW 14.00–14.42 Support:** Verified on FW `14.00 – 14.42` with [`kstuff-v1.06.2-sud-test.elf`](https://github.com/youss17x/kstuff-ng/releases/tag/v1.06.2-sud-test) (fixes both `sigreturn` deadlock and `0xa002030a`).
+
 ## What's New in v1.3.3
 
 - **PS5 Firmware `14.00 – 14.42` Support:** Updated the bundled `lapy.elf` elevation helper for `PPSA27027` with `14.00 – 14.42` kernel offsets, fixing the startup exit on `FW 14.xx`.
-- **Full `kstuff-ng v1.06 + SUD` Compatibility:** Works on `FW 14.00 – 14.42` alongside [`kstuff-v1.06-sud-test.elf`](https://github.com/youss17x/kstuff-ng/releases/tag/v1.06-sud-test).
+- **Full `kstuff-ng v1.06 + SUD` Compatibility:** Works on `FW 14.00 – 14.42` alongside [`kstuff-v1.06.2-sud-test.elf`](https://github.com/youss17x/kstuff-ng/releases/tag/v1.06.2-sud-test).
 
 ## What's New in v1.3.2
 
