@@ -1149,11 +1149,28 @@ static void save_config_files(const char *root, const char *app, const SpflConfi
     save_active_game(root, cfg->active_game);
 
     snprintf(dxvk_path, sizeof(dxvk_path), "%s/dxvk.conf", root);
-    if (cfg->af16) {
-        const char *dxvk_txt = "d3d11.samplerAnisotropy = 16\n";
-        (void)write_whole_file(dxvk_path, dxvk_txt, strlen(dxvk_txt));
-    } else {
-        (void)unlink(dxvk_path);
+    {
+        char dxvk_buf[4096];
+        size_t pos = 0;
+        dxvk_buf[0] = '\0';
+        if (cfg->af16) {
+            pos += (size_t)snprintf(dxvk_buf + pos, sizeof(dxvk_buf) - pos,
+                                    "d3d11.samplerAnisotropy = 16\n");
+        }
+        if (cfg->fps_ingame) {
+            /* Disable DXVK's implicit ~30 Hz refresh-rate auto-limiter during matches */
+            pos += (size_t)snprintf(dxvk_buf + pos, sizeof(dxvk_buf) - pos,
+                                    "dxgi.maxFrameRate = -1\n");
+            if (cfg->vsync == 1) {
+                pos += (size_t)snprintf(dxvk_buf + pos, sizeof(dxvk_buf) - pos,
+                                        "dxgi.syncInterval = 1\n");
+            } else if (cfg->vsync == 0) {
+                pos += (size_t)snprintf(dxvk_buf + pos, sizeof(dxvk_buf) - pos,
+                                        "dxgi.syncInterval = 0\n");
+            }
+        }
+        if (pos > 0) (void)write_whole_file(dxvk_path, dxvk_buf, pos);
+        else         (void)unlink(dxvk_path);
     }
 
     if (is_pes21) {
@@ -1272,8 +1289,8 @@ void spfl27_apply_game_env(const char *root)
                             voice_on && cfg.voice_output == 0, cfg.ds_match_fx);
     }
     snprintf(dxvk_path, sizeof(dxvk_path), "%s/dxvk.conf", root);
-    if (cfg.af16 && file_exists(dxvk_path)) setenv("DXVK_CONFIG_FILE", dxvk_path, 1);
-    else                                    unsetenv("DXVK_CONFIG_FILE");
+    if (file_exists(dxvk_path)) setenv("DXVK_CONFIG_FILE", dxvk_path, 1);
+    else                        unsetenv("DXVK_CONFIG_FILE");
     if (cfg.shader_cache == 1) {
         char radv_dir[SPFL_PATH];
         snprintf(radv_dir, sizeof(radv_dir), "%s/cache/radv", root);
@@ -2482,7 +2499,7 @@ static void render_settings(SpflCanvas *c, const SpflFont *font, int tab, int ro
         draw_round_rect(c, px + 28.0f, py + 20.0f, pw - 56.0f, 120.0f, 18.0f, th.row_sel_bg);
         draw_round_frame(c, px + 28.0f, py + 20.0f, pw - 56.0f, 120.0f, 18.0f, 2.0f, th.accent_a, th.accent_b);
         draw_text(c, font, 30.0f, 960, (int)(py + 58.0f), rgba(255, 255, 255, 255),
-                  "SP FOOTBALL LIFE 2027 & PES 2021  •  PS5 PORT  v1.3.3", 1);
+                  "SP FOOTBALL LIFE 2027 & PES 2021  •  PS5 PORT  v1.3.4", 1);
         draw_text(c, font, 22.0f, 960, (int)(py + 94.0f), th.val_sel_col,
                   "By Youss17   •   GitHub: @youss17x   •   X / Twitter: @Youss17x", 1);
         draw_text(c, font, 18.5f, 960, (int)(py + 125.0f), rgba(212, 224, 236, 230),
