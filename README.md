@@ -23,12 +23,12 @@ Powered by [prospero-win](https://github.com/mpereiraesaa/prospero-win), with al
 ## What's New in v1.3.4
 
 - **Match 30 Hz Frame-Limiter Fix ([#14](https://github.com/youss17x/SP-FL-27-PS5/issues/14)):** Fixed DXVK engaging an implicit ~30 Hz frame-rate limiter during matches when **In-Game FPS = 60** is selected (`dxgi.maxFrameRate = -1` and explicit `dxgi.syncInterval` in `/data/spfl27/dxvk.conf`, active even when AF16 is OFF).
-- **Updated `kstuff-ng` FW 14.00–14.42 Support:** Verified on FW `14.00 – 14.42` with [`kstuff-v1.06.2-sud-test.elf`](https://github.com/youss17x/kstuff-ng/releases/tag/v1.06.2-sud-test) (fixes both `sigreturn` deadlock and `0xa002030a`).
+- **Updated `kstuff-ng` FW 14.00–14.42 Support:** Verified on FW `14.00 – 14.42` with [`kstuff-v1.06.3-sud-test.elf`](https://github.com/youss17x/kstuff-ng/releases/tag/v1.06.3-sud-test) (fixes both `sigreturn` deadlock and `0xa002030a`).
 
 ## What's New in v1.3.3
 
 - **PS5 Firmware `14.00 – 14.42` Support:** Updated the bundled `lapy.elf` elevation helper for `PPSA27027` with `14.00 – 14.42` kernel offsets, fixing the startup exit on `FW 14.xx`.
-- **Full `kstuff-ng v1.06 + SUD` Compatibility:** Works on `FW 14.00 – 14.42` alongside [`kstuff-v1.06.2-sud-test.elf`](https://github.com/youss17x/kstuff-ng/releases/tag/v1.06.2-sud-test).
+- **Full `kstuff-ng v1.06 + SUD` Compatibility:** Works on `FW 14.00 – 14.42` alongside [`kstuff-v1.06.3-sud-test.elf`](https://github.com/youss17x/kstuff-ng/releases/tag/v1.06.3-sud-test).
 
 ## What's New in v1.3.2
 
@@ -72,12 +72,13 @@ Powered by [prospero-win](https://github.com/mpereiraesaa/prospero-win), with al
 
 ## What you need
 
-- A jailbroken **PlayStation 5** running **[kstuff-ng with SUD (Syscall User Dispatch)](https://github.com/youss17x/kstuff-ng/releases)** enabled, an FTP server, `elfldr`, and [ShadowMount+](https://github.com/drakmor/ShadowMountPlus) (or Itemzflow) to mount `/data/homebrew/PPSA27027` on the Home screen.
+- A jailbroken **PlayStation 5** running **[kstuff-ng with SUD (Syscall User Dispatch)](https://github.com/youss17x/kstuff-ng/releases)** enabled, an FTP server, [`elfldr`](https://github.com/ps5-payload-dev/elfldr), and [ShadowMount+](https://github.com/drakmor/ShadowMountPlus) (or Itemzflow) to mount `/data/homebrew/PPSA27027` on the Home screen.
+  - **Important:** Standard `kstuff-ng` / `kstuff-ng-p2k` builds **without SUD** will crash with `0xa002030a` — always use a SUD-enabled build such as [`kstuff-v1.06.3-sud-test.elf`](https://github.com/youss17x/kstuff-ng/releases/tag/v1.06.3-sud-test).
 - **Your own PC installation** of **`SP Football Life 2027`** (`FL_2027.exe`) and/or **`eFootball PES 2021`** (`PES2021.exe`).
 
 ## Putting it on the PS5
 
-1. Download **`PPSA27027-FL27-PES21-PS5-v1.3.1.zip`** from this repo's [Releases](../../releases) page and unzip it (or install/update directly from **ProsperoStore**).
+1. Download **`PPSA27027-FL27-PES21-PS5-v1.3.4.zip`** from this repo's [Releases](../../releases) page and unzip it (or install/update directly from **ProsperoStore**).
 2. Copy the `PPSA27027` folder to `/data/homebrew/PPSA27027` on your PS5 over FTP (keep `0755` permissions on `eboot.bin`, `lapy.elf`, and `.prx` files). ShadowMount+ adds the **FL 27 & PES 21** tile to the Home screen.
 3. Place your game folder(s) in any of these locations:
 
