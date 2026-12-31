@@ -16,6 +16,9 @@
 #include <sys/stat.h>
 #include <time.h>
 #include <unistd.h>
+#include "spfl27_stadium_db.h"
+
+static int spfl_auto_map_stadiums(const char *game_dir);
 
 typedef void (*SpflProgressFn)(const char *title, const char *detail, float frac, void *ctx);
 
@@ -447,7 +450,7 @@ static void sider_state_load(const char *game_dir, SpflSiderState *st)
     const char *ini = (const char *)buf;
     st->loaded       = 1;
     st->overlay      = sider_line_is_active(ini, "overlay.enabled = 1") || sider_line_is_active(ini, "overlay.enabled=1");
-    st->stadiums     = sider_line_is_active(ini, "stadiums.lua");
+    st->stadiums     = sider_line_is_active(ini, "stadiums.lua") || sider_line_is_active(ini, "StadiumServer.lua");
     st->scoreboards  = sider_line_is_active(ini, "scoreboards.lua");
     st->kits         = sider_line_is_active(ini, "kits.lua");
     st->camera       = sider_line_is_active(ini, "camera.lua");
@@ -468,6 +471,7 @@ static int sider_state_save(const char *game_dir, const SpflSiderState *st)
     char *out = malloc(cap);
     if (!out) { free(buf); return -1; }
     size_t olen = 0;
+    int seen_overlay = 0;
 
     const char *p = (const char *)buf;
     while (*p) {
@@ -484,9 +488,11 @@ static int sider_state_save(const char *game_dir, const SpflSiderState *st)
 
         int want = -1;
         if (spfl_ci_strstr(trim, "overlay.enabled")) {
+            seen_overlay = 1;
             snprintf(line, sizeof(line), "\toverlay.enabled = %d", st->overlay ? 1 : 0);
         } else {
-            if (spfl_ci_strstr(trim, "stadiums.lua"))         want = st->stadiums;
+            if (spfl_ci_strstr(trim, "stadiums.lua") || spfl_ci_strstr(trim, "StadiumServer.lua"))
+                want = st->stadiums;
             else if (spfl_ci_strstr(trim, "scoreboards.lua")) want = st->scoreboards;
             else if (spfl_ci_strstr(trim, "kits.lua"))        want = st->kits;
             else if (spfl_ci_strstr(trim, "camera.lua"))      want = st->camera;
@@ -512,6 +518,11 @@ static int sider_state_save(const char *game_dir, const SpflSiderState *st)
             out[olen++] = '\n';
         }
         p = eol ? eol + 1 : p + strlen(p);
+    }
+
+    if (!seen_overlay) {
+        int n = snprintf(out + olen, cap - olen, "\toverlay.enabled = %d\r\n", st->overlay ? 1 : 0);
+        if (n > 0 && (size_t)n < cap - olen) olen += (size_t)n;
     }
 
     int rc = write_whole_file(path, out, olen);
@@ -614,7 +625,7 @@ static void sider_sync_online_mode(const char *game_dir, int online_mode, int is
                     *trim = ';';
                 }
             }
-        } else if (spfl_ci_strstr(trim, "common\\stadiums.lua")) {
+        } else if (spfl_ci_strstr(trim, "common\\stadiums.lua") || spfl_ci_strstr(trim, "StadiumServer.lua")) {
             /* Stadium Server causes a black pitch in Online matches when opponent stadium ID mismatches;
              * auto-disable in Online modes (NOBK / PESBUL) and auto-restore in Offline mode. */
             int want_stadiums = (online_mode == 0);
@@ -660,6 +671,36 @@ static void sider_sync_online_mode(const char *game_dir, int online_mode, int is
     (void)write_whole_file(path, out, olen);
     free(out);
     free(buf);
+    if (online_mode == 0) (void)spfl_auto_map_stadiums(game_dir);
+}
+
+/* Auto-quarantine conflicting PC graphics hook DLLs (ReShade / RenoDX / external DXGI/D3D11)
+ * in the game folder that override Wine-PS5's DXVK and cause 14 FPS lock (Issue #20).
+ * Non-destructive: renames to <name>.disabled_ps5. Never touches dinput8.dll or xinput1_3.dll. */
+static void spfl_quarantine_conflict_dlls(const char *game_dir)
+{
+    if (!game_dir || !game_dir[0]) return;
+    static const char *const bad_dlls[] = {
+        "dxgi.dll", "d3d11.dll", "d3d10.dll", "d3d10_1.dll", "d3d9.dll",
+        "reshade.dll", "reshade64.dll", "reshade32.dll",
+        "nvapi64.dll", "specialk64.dll", "vkbasalt.dll",
+        NULL
+    };
+    DIR *d = opendir(game_dir);
+    if (!d) return;
+    struct dirent *ent;
+    while ((ent = readdir(d)) != NULL) {
+        for (int i = 0; bad_dlls[i]; i++) {
+            if (spfl_ci_eq(ent->d_name, bad_dlls[i])) {
+                char src[1088], dst[1120];
+                snprintf(src, sizeof(src), "%s/%s", game_dir, ent->d_name);
+                snprintf(dst, sizeof(dst), "%s/%s.disabled_ps5", game_dir, ent->d_name);
+                (void)rename(src, dst);
+                break;
+            }
+        }
+    }
+    closedir(d);
 }
 
 /* Sync <game_dir>/sys.ini SteamID:
@@ -1802,12 +1843,183 @@ static void spfl_check_stadium_map(const char *std_root, const char *map_file, i
     fclose(fp);
 }
 
+/* Auto-map any installed SmokePatch or drop-in Stadium Packs into map_teams.txt:
+ *  1) Preserves ALL existing user entries in map_teams.txt (never overwrites/deletes).
+ *  2) Merges any drop-in map_*.txt files placed in content/stadiums (e.g. from NextPort Store).
+ *  3) Matches any folder on disk against the embedded 639-stadium SmokePatch official DB,
+ *     so even standalone GitHub port users who only copy stadium folders via FTP/USB get
+ *     100% automatic mapping with zero manual map_teams.txt editing! */
+static int spfl_tid_in_list(const char tids[][16], int count, const char *tid)
+{
+    for (int i = 0; i < count; i++) {
+        if (strcmp(tids[i], tid) == 0) return 1;
+    }
+    return 0;
+}
+
+static int spfl_parse_map_line(const char *raw, char *tid, size_t tid_sz,
+                               char *sid, size_t sid_sz,
+                               char *name, size_t name_sz,
+                               char *folder, size_t folder_sz)
+{
+    const char *p = raw;
+    while (*p == ' ' || *p == '\t') p++;
+    if (!*p || *p == '#' || *p == ';' || *p == '\r' || *p == '\n') return 0;
+    char buf[512];
+    snprintf(buf, sizeof(buf), "%s", p);
+    char *hash = strchr(buf, '#');
+    if (hash) *hash = 0;
+    char *cols[4] = {0};
+    int nc = 0;
+    char *cur = buf;
+    while (nc < 4 && cur) {
+        char *comma = (nc < 3) ? strchr(cur, ',') : NULL;
+        if (comma) *comma = 0;
+        while (*cur == ' ' || *cur == '\t') cur++;
+        size_t len = strlen(cur);
+        while (len > 0 && (cur[len - 1] == ' ' || cur[len - 1] == '\t' ||
+                           cur[len - 1] == '\r' || cur[len - 1] == '\n'))
+            cur[--len] = 0;
+        cols[nc++] = cur;
+        cur = comma ? comma + 1 : NULL;
+    }
+    if (nc < 4 || !cols[0][0] || !cols[1][0] || !cols[3][0]) return 0;
+    for (const char *c = cols[0]; *c; c++) {
+        if (!isdigit((unsigned char)*c)) return 0;
+    }
+    snprintf(tid, tid_sz, "%s", cols[0]);
+    snprintf(sid, sid_sz, "%s", cols[1]);
+    snprintf(name, name_sz, "%s", cols[2]);
+    snprintf(folder, folder_sz, "%s", cols[3]);
+    for (char *f = folder; *f; f++) if (*f == '\\') *f = '/';
+    return 1;
+}
+
+static int spfl_auto_map_stadiums(const char *game_dir)
+{
+    if (!game_dir || !game_dir[0]) return 0;
+    static const char *const cands[] = {
+        "SiderAddons/content/stadiums",
+        "SiderAddons/content/stadium-server",
+        "sider/content/stadiums",
+        "sider/content/stadium-server",
+        "content/stadiums",
+        "content/stadium-server",
+        NULL
+    };
+    char std_root[1024] = {0};
+    for (int i = 0; cands[i]; i++) {
+        char t[1024];
+        snprintf(t, sizeof(t), "%s/%s", game_dir, cands[i]);
+        if (spfl_is_dir(t)) { snprintf(std_root, sizeof(std_root), "%s", t); break; }
+    }
+    if (!std_root[0]) return 0;
+
+    char map_path[1088];
+    snprintf(map_path, sizeof(map_path), "%s/map_teams.txt", std_root);
+
+    enum { MAX_MAPPED_TIDS = 2048 };
+    char (*mapped_tids)[16] = (char (*)[16])calloc(MAX_MAPPED_TIDS, 16);
+    if (!mapped_tids) return 0;
+    int mapped_n = 0;
+    int has_trailing_nl = 1;
+
+    FILE *rf = fopen(map_path, "rb");
+    if (rf) {
+        char line[512];
+        int last_ch = '\n';
+        while (fgets(line, sizeof(line), rf)) {
+            size_t ll = strlen(line);
+            if (ll > 0) last_ch = (unsigned char)line[ll - 1];
+            char tid[16], sid[16], sname[128], folder[256];
+            if (spfl_parse_map_line(line, tid, sizeof(tid), sid, sizeof(sid),
+                                    sname, sizeof(sname), folder, sizeof(folder))) {
+                if (mapped_n < MAX_MAPPED_TIDS && !spfl_tid_in_list(mapped_tids, mapped_n, tid)) {
+                    snprintf(mapped_tids[mapped_n++], 16, "%s", tid);
+                }
+            }
+        }
+        has_trailing_nl = (last_ch == '\n');
+        fclose(rf);
+    }
+
+    size_t add_cap = 65536;
+    char *add_buf = (char *)malloc(add_cap);
+    if (!add_buf) { free(mapped_tids); return 0; }
+    size_t add_len = 0;
+    int added = 0;
+
+    /* Pass 1: Merge any drop-in map_*.txt files (excluding map_teams.txt & map_competitions.txt) */
+    DIR *d = opendir(std_root);
+    if (d) {
+        struct dirent *ent;
+        while ((ent = readdir(d)) != NULL) {
+            const char *fn = ent->d_name;
+            if (strncasecmp(fn, "map_", 4) != 0 || !spfl_ci_ends_with(fn, ".txt")) continue;
+            if (spfl_ci_eq(fn, "map_teams.txt") || spfl_ci_eq(fn, "map_competitions.txt")) continue;
+            char mp[1200];
+            snprintf(mp, sizeof(mp), "%s/%s", std_root, fn);
+            FILE *mf = fopen(mp, "rb");
+            if (!mf) continue;
+            char line[512];
+            while (fgets(line, sizeof(line), mf)) {
+                char tid[16], sid[16], sname[128], folder[256];
+                if (!spfl_parse_map_line(line, tid, sizeof(tid), sid, sizeof(sid),
+                                         sname, sizeof(sname), folder, sizeof(folder))) continue;
+                if (spfl_tid_in_list(mapped_tids, mapped_n, tid)) continue;
+                char fdir[1280];
+                snprintf(fdir, sizeof(fdir), "%s/%s", std_root, folder);
+                if (!spfl_is_dir(fdir)) continue;
+                int n = snprintf(add_buf + add_len, add_cap - add_len,
+                                 "%s, %s, %s, %s\r\n", tid, sid, sname, folder);
+                if (n > 0 && add_len + (size_t)n < add_cap) {
+                    add_len += (size_t)n;
+                    added++;
+                    if (mapped_n < MAX_MAPPED_TIDS) snprintf(mapped_tids[mapped_n++], 16, "%s", tid);
+                }
+            }
+            fclose(mf);
+        }
+        closedir(d);
+    }
+
+    /* Pass 2: Auto-map any SmokePatch stadium folders found on disk via embedded 639-stadium DB */
+    for (int i = 0; i < SPFL_STADIUM_DB_COUNT; i++) {
+        const SpflStadiumDbEntry *e = &k_spfl_stadium_db[i];
+        if (spfl_tid_in_list(mapped_tids, mapped_n, e->team_id)) continue;
+        char fdir[1280];
+        snprintf(fdir, sizeof(fdir), "%s/%s", std_root, e->folder);
+        if (!spfl_is_dir(fdir)) continue;
+        int n = snprintf(add_buf + add_len, add_cap - add_len,
+                         "%s, %s, %s, %s\r\n", e->team_id, e->stad_id, e->name, e->folder);
+        if (n > 0 && add_len + (size_t)n < add_cap) {
+            add_len += (size_t)n;
+            added++;
+            if (mapped_n < MAX_MAPPED_TIDS) snprintf(mapped_tids[mapped_n++], 16, "%s", e->team_id);
+        }
+    }
+
+    if (added > 0 && add_len > 0) {
+        FILE *af = fopen(map_path, "ab");
+        if (af) {
+            if (!has_trailing_nl) fwrite("\r\n", 1, 2, af);
+            fwrite(add_buf, 1, add_len, af);
+            fclose(af);
+        }
+    }
+
+    free(add_buf);
+    free(mapped_tids);
+    return added;
+}
+
 static int tool_check_stadium_server(const char *game_dir, char *msg, size_t msg_sz)
 {
     if (!game_dir || !game_dir[0]) {
         snprintf(msg, msg_sz, "Game folder not found");
         return -1;
     }
+    int auto_added = spfl_auto_map_stadiums(game_dir);
     char std_root[1024];
     static const char *const cands[] = {
         "SiderAddons/content/stadiums",
@@ -1837,7 +2049,10 @@ static int tool_check_stadium_server(const char *game_dir, char *msg, size_t msg
         return 0;
     }
     if (missing == 0) {
-        snprintf(msg, msg_sz, "Stadium Server OK: %d/%d mapped stadiums verified!", total, total);
+        if (auto_added > 0)
+            snprintf(msg, msg_sz, "Auto-mapped +%d stadiums! Stadium Server OK: %d/%d verified!", auto_added, total, total);
+        else
+            snprintf(msg, msg_sz, "Stadium Server OK: %d/%d mapped stadiums verified!", total, total);
     } else {
         snprintf(msg, msg_sz, "Warning: %d/%d stadium paths missing (e.g. %s)", missing, total, first_bad);
     }

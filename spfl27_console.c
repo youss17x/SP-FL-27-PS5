@@ -291,6 +291,7 @@ static int write_whole_file(const char *path, const void *data, size_t len)
 }
 
 #include "spfl27_tools.h"
+#include "spfl27_switcher.h"
 #include "spfl27_bridge.h"
 #include "spfl_voice_ps5.h"
 
@@ -1148,6 +1149,11 @@ static void save_config_files(const char *root, const char *app, const SpflConfi
     (void)write_whole_file(cfg_path, cfg_txt, strlen(cfg_txt));
     save_active_game(root, cfg->active_game);
 
+    /* Limit Fox Engine to 8 physical cores: prevents the well-known 16-thread
+     * PES 2021 / FL 27 mid-match critical-section deadlock on PS5 / PS5 Pro
+     * without reducing 60 FPS match performance. */
+    setenv("WINE_CPU_TOPOLOGY", "8:0,1,2,3,4,5,6,7", 1);
+
     snprintf(dxvk_path, sizeof(dxvk_path), "%s/dxvk.conf", root);
     {
         char dxvk_buf[4096];
@@ -1288,6 +1294,11 @@ void spfl27_apply_game_env(const char *root)
         spfl_match_ds_start(pdir, game == GAME_PES21, cfg.ds_triggers,
                             voice_on && cfg.voice_output == 0, cfg.ds_match_fx);
     }
+    /* Limit Fox Engine to 8 physical cores: prevents the well-known 16-thread
+     * PES 2021 / FL 27 mid-match critical-section deadlock on PS5 / PS5 Pro
+     * without reducing 60 FPS match performance. */
+    setenv("WINE_CPU_TOPOLOGY", "8:0,1,2,3,4,5,6,7", 1);
+
     snprintf(dxvk_path, sizeof(dxvk_path), "%s/dxvk.conf", root);
     if (file_exists(dxvk_path)) setenv("DXVK_CONFIG_FILE", dxvk_path, 1);
     else                        unsetenv("DXVK_CONFIG_FILE");
@@ -1639,6 +1650,7 @@ static int prepare_for_play(const char *root, const char *app, const char *game_
         spfl_deploy_dualsense_lua(game_dir);
         spfl_ensure_sider_cpk_padding(game_dir);
     }
+    spfl_quarantine_conflict_dlls(game_dir);
     sider_sync_online_mode(game_dir, cfg->online_mode, is_pes21);
     if (!is_pes21) spfl_sync_sys_ini(root, game_dir, use_pesbul);
     else           spfl_sync_cpy_ini(root, game_dir, pes21_pesbul);
@@ -2468,7 +2480,7 @@ static void render_settings(SpflCanvas *c, const SpflFont *font, int tab, int ro
         actions[MOD_ROW_STADIUM_CHK] = "Stadium Server Health Checker  (Verify Paths)";
         actions[MOD_ROW_MOD_CHECK]   = "Mod Conflict & Sider Log Checker  (sider.ini + log)";
         actions[MOD_ROW_GAMEPLAY]    = is_pes21 ? "Gameplay Switcher  (dt18_all.cpk: PES 21 / Custom)"
-                                                : "Gameplay Switcher  (dt18_all.cpk: FL 27 / Custom)";
+                                                : "FL27 Switcher  (Gameplay / Theme / Lighting / Controls)";
 
         float rh = 50.0f, gap = 7.0f;
         draw_section_header(c, font, &th, px + 28.0f, py + 90.0f, pw - 56.0f, "USB INSTALLERS");
@@ -2481,7 +2493,7 @@ static void render_settings(SpflCanvas *c, const SpflFont *font, int tab, int ro
         draw_section_header(c, font, &th, px + 28.0f, py + 242.0f, pw - 56.0f, "MODS & GAMEPLAY TOOLS");
         for (int i = 2; i < MOD_ROW_COUNT; i++) {
             float y = py + 252.0f + (float)(i - 2) * (rh + gap);
-            const char *btn = (i == MOD_ROW_MOD_MANAGER)
+            const char *btn = (i == MOD_ROW_MOD_MANAGER || (!is_pes21 && i == MOD_ROW_GAMEPLAY))
                 ? ((i == row) ? "[ X ] Open" : "Open")
                 : ((i == row) ? "[ X ] Run" : "Run");
             draw_setting_row(c, font, &th, px + 28.0f, y, pw - 56.0f, rh, i == row, actions[i], btn, 1);
@@ -2840,6 +2852,147 @@ static int mic_test_ui_cb(const char *title, const char *detail, float level, vo
         if (g_pad.core.previous_buttons & PAD_CIRCLE) return 1;
     }
     return 0;
+}
+
+static void run_fl27_switcher(uint32_t *pixels, const SpflFont *font, int active_game,
+                              const char *game_dir, int enter, char *tool_msg, size_t msg_sz)
+{
+    SpflSwitcherCfg orig, cur_sw;
+    spfl_switcher_load(game_dir, &orig);
+    if (!orig.available) {
+        snprintf(tool_msg, msg_sz, "FL27 Switcher.exe not found in game folder");
+        return;
+    }
+    cur_sw = orig;
+
+    int sel = 0;
+    const int nrows = 7;
+    uint32_t accept = (enter == 0) ? PAD_CIRCLE : PAD_CROSS;
+    uint32_t back   = (enter == 0) ? PAD_CROSS  : PAD_CIRCLE;
+    uint32_t prev = (g_pad_status == PW_OK && pw_pad_ps5_read(&g_pad) == PW_OK)
+                        ? g_pad.core.previous_buttons : 0;
+    SpflTheme th = spfl_get_theme(active_game == GAME_PES21);
+    int dirty = 1;
+    char status_line[160] = "Use Left / Right or X to change options. Press Circle to Save & Apply.";
+
+    for (;;) {
+        int has_changes = (memcmp(&orig, &cur_sw, sizeof(orig)) != 0);
+        if (dirty) {
+            SpflCanvas c = { pixels, 1920, 1080, 1920, 0 };
+            draw_background(&c, active_game);
+            draw_round_rect(&c, 0.0f, 0.0f, 1920.0f, 1080.0f, 0.0f, th.scrim);
+
+            float px = 300.0f, py = 110.0f, pw = 1320.0f, ph = 820.0f;
+            draw_shadow(&c, px, py, pw, ph, 26.0f, 40.0f, rgba(0, 0, 0, 190));
+            draw_shadow(&c, px - 2.0f, py - 2.0f, pw + 4.0f, ph + 4.0f, 28.0f, 26.0f, th.panel_glow);
+            draw_round_rect(&c, px, py, pw, ph, 24.0f, th.panel_bg);
+            draw_round_frame(&c, px, py, pw, ph, 24.0f, 2.2f, th.accent_a, th.accent_b);
+
+            const char *hdr = has_changes
+                ? "FL27 SWITCHER  •  PS5 NATIVE  (* Unsaved Changes)"
+                : "FL27 SWITCHER  •  PS5 NATIVE  (All 7 Official Options)";
+            draw_text(&c, font, 32.0f, 960, (int)(py + 58.0f), rgba(255, 255, 255, 255), hdr, 1);
+
+            static const char *const labels[7] = {
+                "Gameplay Engine  (Data/dt18_all.cpk)",
+                "Menu & Scoreboard Theme Color  (CPK + Lua)",
+                "Render Lighting Profile  (LUT)",
+                "Controller Button Icons  (HUD)",
+                "Classic Teams & Legends  (Career / Edit)",
+                "Lockdown Mode  (Empty Stadiums)",
+                "Replay Cutscenes  (Goals / Highlights)"
+            };
+            const char *vals[7];
+            vals[0] = k_sw_gp_labels[cur_sw.gameplay % 7];
+            vals[1] = k_sw_theme_lbl[cur_sw.theme % 7];
+            vals[2] = k_sw_lut_lbl[cur_sw.lighting % 3];
+            vals[3] = k_sw_ctrl_lbl[cur_sw.controller % 4];
+            vals[4] = cur_sw.classics ? "ON (Unlocked)" : "OFF (Stock)";
+            vals[5] = cur_sw.lockdown ? "ON" : "OFF";
+            vals[6] = cur_sw.replay ? "ON" : "OFF";
+
+            float ry = py + 100.0f, rh = 68.0f, gap = 12.0f;
+            for (int i = 0; i < nrows; i++) {
+                float y = ry + (float)i * (rh + gap);
+                draw_setting_row(&c, font, &th, px + 36.0f, y, pw - 72.0f, rh, i == sel,
+                                 labels[i], vals[i], 1);
+            }
+
+            draw_round_rect(&c, px + 36.0f, py + ph - 122.0f, pw - 72.0f, 44.0f, 12.0f, th.row_bg);
+            draw_text(&c, font, 20.5f, 960, (int)(py + ph - 93.0f), th.val_sel_col, status_line, 1);
+
+            draw_round_rect(&c, px + 36.0f, py + ph - 66.0f, pw - 72.0f, 46.0f, 14.0f, th.banner_bg);
+            draw_round_frame(&c, px + 36.0f, py + ph - 66.0f, pw - 72.0f, 46.0f, 14.0f, 1.2f, th.accent_a, th.accent_b);
+            {
+                float cy = py + ph - 43.0f;
+                draw_ps_icon(&c, 450.0f, cy, 4);
+                draw_text(&c, font, 21.0f, 472, (int)(cy + 7.0f), th.hint_col, "Select / Change", 0);
+                draw_ps_icon(&c, 740.0f, cy, 0); /* Triangle */
+                draw_text(&c, font, 21.0f, 762, (int)(cy + 7.0f), th.hint_col, "Apply Now", 0);
+                draw_ps_icon(&c, 1020.0f, cy, 2); /* Circle */
+                draw_text(&c, font, 21.0f, 1042, (int)(cy + 7.0f), th.hint_col,
+                          has_changes ? "Apply & Exit" : "Back", 0);
+            }
+            present_frame(pixels);
+            dirty = 0;
+        }
+
+        uint32_t cur = 0;
+        if (g_pad_status == PW_OK && pw_pad_ps5_read(&g_pad) == PW_OK) {
+            cur = g_pad.core.previous_buttons;
+            if (g_pad.left_stick.y < 0x40) cur |= PAD_UP;
+            if (g_pad.left_stick.y > 0xc0) cur |= PAD_DOWN;
+            if (g_pad.left_stick.x < 0x40) cur |= PAD_LEFT;
+            if (g_pad.left_stick.x > 0xc0) cur |= PAD_RIGHT;
+        }
+        uint32_t pressed = cur & ~prev;
+        prev = cur;
+
+        if (pressed & PAD_UP) {
+            sel = (sel + nrows - 1) % nrows;
+            spfl_ds_sfx_play(SPFL_SFX_MOVE);
+            dirty = 1;
+        } else if (pressed & PAD_DOWN) {
+            sel = (sel + 1) % nrows;
+            spfl_ds_sfx_play(SPFL_SFX_MOVE);
+            dirty = 1;
+        } else if (pressed & (PAD_LEFT | PAD_RIGHT | accept)) {
+            int dir = (pressed & PAD_LEFT) ? -1 : 1;
+            switch (sel) {
+            case 0: cur_sw.gameplay   = (cur_sw.gameplay   + dir + 7) % 7; break;
+            case 1: cur_sw.theme      = (cur_sw.theme      + dir + 7) % 7; break;
+            case 2: cur_sw.lighting   = (cur_sw.lighting   + dir + 3) % 3; break;
+            case 3: cur_sw.controller = (cur_sw.controller + dir + 4) % 4; break;
+            case 4: cur_sw.classics   = !cur_sw.classics; break;
+            case 5: cur_sw.lockdown   = !cur_sw.lockdown; break;
+            case 6: cur_sw.replay     = !cur_sw.replay; break;
+            default: break;
+            }
+            spfl_ds_sfx_play(SPFL_SFX_SWITCH);
+            dirty = 1;
+        } else if (pressed & PAD_TRIANGLE) {
+            SpflProgCtx pctx = { pixels, font, active_game };
+            draw_progress_cb("Applying FL27 Switcher...", "Extracting selected CPK & Lua files...", 0.5f, &pctx);
+            (void)spfl_switcher_apply(game_dir, &orig, &cur_sw, status_line, sizeof(status_line));
+            orig = cur_sw;
+            spfl_ds_sfx_play(SPFL_SFX_CONFIRM);
+            dirty = 1;
+        } else if (pressed & back) {
+            if (has_changes) {
+                SpflProgCtx pctx = { pixels, font, active_game };
+                draw_progress_cb("Applying FL27 Switcher...", "Extracting selected CPK & Lua files...", 0.5f, &pctx);
+                (void)spfl_switcher_apply(game_dir, &orig, &cur_sw, tool_msg, msg_sz);
+            } else {
+                snprintf(tool_msg, msg_sz, "FL27 Switcher: %s | %s | %s",
+                         k_sw_gp_labels[cur_sw.gameplay % 7],
+                         k_sw_theme_lbl[cur_sw.theme % 7],
+                         k_sw_lut_lbl[cur_sw.lighting % 3]);
+            }
+            spfl_ds_sfx_play(SPFL_SFX_BACK);
+            return;
+        }
+        usleep(16000);
+    }
 }
 
 static void run_sider_mod_manager(uint32_t *pixels, const SpflFont *font, int active_game,
@@ -3214,8 +3367,15 @@ void spfl27_console_run(const char *root, const char *app, void (*play_fn)(const
                     (void)tool_check_stadium_server(cur_game_dir, tool_msg, sizeof(tool_msg));
                 else if (set_row == MOD_ROW_MOD_CHECK)
                     (void)tool_check_sider_log(cur_game_dir, tool_msg, sizeof(tool_msg));
-                else if (set_row == MOD_ROW_GAMEPLAY)
-                    (void)tool_switch_gameplay(is_pes21, cur_game_dir, tool_msg, sizeof(tool_msg));
+                else if (set_row == MOD_ROW_GAMEPLAY) {
+                    if (!is_pes21) {
+                        run_fl27_switcher(pixels, &font, active_game, cur_game_dir, enter, tool_msg, sizeof(tool_msg));
+                        prev_buttons = (g_pad_status == PW_OK && pw_pad_ps5_read(&g_pad) == PW_OK)
+                                           ? g_pad.core.previous_buttons : 0;
+                    } else {
+                        (void)tool_switch_gameplay(is_pes21, cur_game_dir, tool_msg, sizeof(tool_msg));
+                    }
+                }
                 dirty = 1;
             } else if (set_tab == TAB_SYSTEM && (pressed & accept)) {
                 spfl_ds_sfx_play(SPFL_SFX_CONFIRM);
