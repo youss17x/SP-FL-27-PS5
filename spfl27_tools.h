@@ -1755,19 +1755,69 @@ static int tool_generate_dpfilelist(const char *game_dir, char *msg, size_t msg_
     uint32_t dlc_ver = 700u; /* Default Data Pack 7.00 (0x2bc) */
     snprintf(dp_path, sizeof(dp_path), "%s/DpFileList.bin", dl_dir);
     snprintf(bak_path, sizeof(bak_path), "%s/DpFileList.bin.bak", dl_dir);
+
+    uint8_t out[8 + 64 * 48];
+    memset(out, 0, sizeof(out));
+    int existing_cnt = 0;
+
     FILE *old_fp = fopen(dp_path, "rb");
     if (old_fp) {
-        uint32_t v = 0;
-        if (fread(&v, 4, 1, old_fp) == 1 && v >= 100 && v <= 9999) dlc_ver = v;
+        size_t nread = fread(out, 1, sizeof(out), old_fp);
         fclose(old_fp);
+        if (nread >= 8) {
+            uint32_t v = 0, c = 0;
+            memcpy(&v, out + 0, 4);
+            memcpy(&c, out + 4, 4);
+            if (v >= 100 && v <= 9999) dlc_ver = v;
+            if (c > 0 && c <= 64 && nread >= 8 + (size_t)c * 48) {
+                existing_cnt = (int)c;
+            } else {
+                memset(out, 0, sizeof(out));
+            }
+        }
         if (access(bak_path, F_OK) != 0) {
             uint64_t bdone = 0, btot = 3080, lms = 0;
             (void)spfl_copy_file_chunked(dp_path, bak_path, &bdone, btot, NULL, NULL, NULL, &lms);
         }
     }
 
-    uint8_t out[8 + 64 * 48];
-    memset(out, 0, sizeof(out));
+    if (existing_cnt > 0) {
+        /* SmokePatch-safe append-only mode: preserve ALL original entries & order
+         * (e.g. 01_smkdb_fa*, SMK_Addcontrol.cpk, etc.) and only append brand-new CPKs. */
+        int appended = 0;
+        for (int i = 0; i < count && existing_cnt < 64; i++) {
+            int found = 0;
+            for (int j = 0; j < existing_cnt; j++) {
+                const char *enm = (const char *)(out + 8 + (size_t)j * 48 + 8);
+                if (spfl_ci_eq(enm, names[i])) { found = 1; break; }
+            }
+            if (found) continue;
+            uint8_t *e = out + 8 + (size_t)existing_cnt * 48;
+            uint32_t seq1 = (uint32_t)((existing_cnt + 1) * 100);
+            uint32_t seq2 = 10000u + seq1;
+            uint32_t en = 1u;
+            memcpy(e + 0, &seq1, 4);
+            memcpy(e + 4, &seq2, 4);
+            strncpy((char *)(e + 8), names[i], 35);
+            memcpy(e + 44, &en, 4);
+            existing_cnt++;
+            appended++;
+        }
+        if (appended == 0) {
+            snprintf(msg, msg_sz, "DpFileList.bin already up to date (%d CPKs, order preserved)", existing_cnt);
+            return 0;
+        }
+        uint32_t cnt_u32 = (uint32_t)existing_cnt;
+        memcpy(out + 0, &dlc_ver, 4);
+        memcpy(out + 4, &cnt_u32, 4);
+        if (write_whole_file(dp_path, out, sizeof(out)) != 0) {
+            snprintf(msg, msg_sz, "Failed to update DpFileList.bin");
+            return -1;
+        }
+        snprintf(msg, msg_sz, "Updated DpFileList.bin: +%d new CPK(s) (%d total)", appended, existing_cnt);
+        return 0;
+    }
+
     uint32_t cnt_u32 = (uint32_t)count;
     memcpy(out + 0, &dlc_ver, 4);
     memcpy(out + 4, &cnt_u32, 4);
