@@ -1651,6 +1651,7 @@ static int prepare_for_play(const char *root, const char *app, const char *game_
         spfl_ensure_sider_cpk_padding(game_dir);
     }
     spfl_quarantine_conflict_dlls(game_dir);
+    if (!is_pes21) spfl_ensure_download_placeholders(game_dir);
     sider_sync_online_mode(game_dir, cfg->online_mode, is_pes21);
     if (!is_pes21) spfl_sync_sys_ini(root, game_dir, use_pesbul);
     else           spfl_sync_cpy_ini(root, game_dir, pes21_pesbul);
@@ -2873,7 +2874,7 @@ static void run_fl27_switcher(uint32_t *pixels, const SpflFont *font, int active
                         ? g_pad.core.previous_buttons : 0;
     SpflTheme th = spfl_get_theme(active_game == GAME_PES21);
     int dirty = 1;
-    char status_line[160] = "Use Left / Right or X to change options. Press Circle to Save & Apply.";
+    char status_line[160] = "Ready — choose any options below and apply to update CPK & Lua files.";
 
     for (;;) {
         int has_changes = (memcmp(&orig, &cur_sw, sizeof(orig)) != 0);
@@ -2925,12 +2926,13 @@ static void run_fl27_switcher(uint32_t *pixels, const SpflFont *font, int active
             draw_round_frame(&c, px + 36.0f, py + ph - 66.0f, pw - 72.0f, 46.0f, 14.0f, 1.2f, th.accent_a, th.accent_b);
             {
                 float cy = py + ph - 43.0f;
-                draw_ps_icon(&c, 450.0f, cy, 4);
-                draw_text(&c, font, 21.0f, 472, (int)(cy + 7.0f), th.hint_col, "Select / Change", 0);
-                draw_ps_icon(&c, 740.0f, cy, 0); /* Triangle */
-                draw_text(&c, font, 21.0f, 762, (int)(cy + 7.0f), th.hint_col, "Apply Now", 0);
+                draw_ps_icon(&c, 410.0f, cy, 4); /* D-Pad */
+                draw_ps_icon(&c, 444.0f, cy, 3); /* Cross */
+                draw_text(&c, font, 21.0f, 468, (int)(cy + 7.0f), th.hint_col, "Select / Change", 0);
+                draw_ps_icon(&c, 740.0f, cy, 0); /* Square */
+                draw_text(&c, font, 21.0f, 764, (int)(cy + 7.0f), th.hint_col, "Apply Now", 0);
                 draw_ps_icon(&c, 1020.0f, cy, 2); /* Circle */
-                draw_text(&c, font, 21.0f, 1042, (int)(cy + 7.0f), th.hint_col,
+                draw_text(&c, font, 21.0f, 1044, (int)(cy + 7.0f), th.hint_col,
                           has_changes ? "Apply & Exit" : "Back", 0);
             }
             present_frame(pixels);
@@ -2970,7 +2972,7 @@ static void run_fl27_switcher(uint32_t *pixels, const SpflFont *font, int active
             }
             spfl_ds_sfx_play(SPFL_SFX_SWITCH);
             dirty = 1;
-        } else if (pressed & PAD_TRIANGLE) {
+        } else if (pressed & PAD_SQUARE) {
             SpflProgCtx pctx = { pixels, font, active_game };
             draw_progress_cb("Applying FL27 Switcher...", "Extracting selected CPK & Lua files...", 0.5f, &pctx);
             (void)spfl_switcher_apply(game_dir, &orig, &cur_sw, status_line, sizeof(status_line));

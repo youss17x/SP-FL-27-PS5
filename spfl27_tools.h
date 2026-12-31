@@ -703,6 +703,65 @@ static void spfl_quarantine_conflict_dlls(const char *game_dir)
     closedir(d);
 }
 
+/* Auto-heal missing optional CPK placeholders listed in download/spFileList.bin or DpFileList.bin
+ * (e.g. 01_smkdb_fa1..A.cpk when the 37 GB Facepack is not installed).
+ * Fox Engine aborts loading subsequent CPKs (SMK_Addcontrol.cpk, SMK_Addtheme.cpk, SMK_AddLUT.cpk)
+ * if an earlier listed CPK is missing; cloning SmokePatch's 6 KB empty dummy CPK restores PS5
+ * DualSense icons and full FL27 Switcher functionality while never touching existing CPKs. */
+static void spfl_ensure_download_placeholders(const char *game_dir)
+{
+    if (!game_dir || !game_dir[0]) return;
+    char dl_dir[1024];
+    snprintf(dl_dir, sizeof(dl_dir), "%s/download", game_dir);
+    if (!spfl_is_dir(dl_dir)) return;
+
+    static const char *const dummy_cands[] = {
+        "SMK_Extra1.cpk", "SMK_Extra2.cpk", "SMK_Extra3.cpk",
+        "SMK_Addlockdown.cpk", "SMK_Addreplay.cpk", NULL
+    };
+    uint8_t *dummy = NULL;
+    size_t dummy_sz = 0;
+    for (int i = 0; dummy_cands[i]; i++) {
+        char p[1088];
+        snprintf(p, sizeof(p), "%s/%s", dl_dir, dummy_cands[i]);
+        struct stat st;
+        if (stat(p, &st) == 0 && st.st_size >= 2048 && st.st_size <= 16384) {
+            dummy = read_whole_file(p, 16384, &dummy_sz);
+            if (dummy && dummy_sz >= 2048 && memcmp(dummy, "CPK ", 4) == 0) break;
+            free(dummy);
+            dummy = NULL;
+            dummy_sz = 0;
+        }
+    }
+    if (!dummy) return;
+
+    static const char *const lists[2] = { "spFileList.bin", "DpFileList.bin" };
+    for (int li = 0; li < 2; li++) {
+        char lp[1088];
+        snprintf(lp, sizeof(lp), "%s/%s", dl_dir, lists[li]);
+        size_t lsz = 0;
+        uint8_t *lbuf = read_whole_file(lp, 16384, &lsz);
+        if (!lbuf || lsz < 56) { free(lbuf); continue; }
+        uint32_t cnt = 0;
+        memcpy(&cnt, lbuf + 4, 4);
+        if (cnt > 64) cnt = 64;
+        for (uint32_t i = 0; i < cnt && 8 + (size_t)(i + 1) * 48 <= lsz; i++) {
+            char cname[36];
+            memcpy(cname, lbuf + 8 + (size_t)i * 48 + 8, 35);
+            cname[35] = 0;
+            if (!cname[0] || !spfl_ci_ends_with(cname, ".cpk")) continue;
+            if (strchr(cname, '/') || strchr(cname, '\\') || strstr(cname, "..")) continue;
+            char cp[1120];
+            snprintf(cp, sizeof(cp), "%s/%s", dl_dir, cname);
+            if (access(cp, F_OK) != 0) {
+                (void)write_whole_file(cp, dummy, dummy_sz);
+            }
+        }
+        free(lbuf);
+    }
+    free(dummy);
+}
+
 /* Sync <game_dir>/sys.ini SteamID:
  *   pesbul_on == 1 -> persistent unique SteamID64 stored in <root>/pesbul_id.txt
  *   pesbul_on == 0 -> restore default SteamID=2027 for Offline & NOBK */
