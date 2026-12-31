@@ -518,4 +518,49 @@ static int spfl_switcher_apply(const char *game_dir, const SpflSwitcherCfg *old_
     return 0;
 }
 
+/* Auto-deploy or restore official SmokePatch FL27 EDIT00000000 directly from FL27 Switcher.exe.
+ * When force_restore == 0: only writes EDIT00000000 if missing (never overwrites user's Option File).
+ * When force_restore == 1: backs up existing EDIT00000000 -> .bak and writes fresh stock EDIT00000000. */
+static int spfl_switcher_ensure_edit(const char *root, const char *game_dir, int force_restore,
+                                     char *msg, size_t msg_sz)
+{
+    if (!root || !game_dir || !game_dir[0]) return -1;
+    char save_dir[1024], dp[1088], bak[1088];
+    spfl_resolve_save_dir(root, 0, save_dir, sizeof(save_dir));
+    mkdirs(save_dir);
+    snprintf(dp, sizeof(dp), "%s/EDIT00000000", save_dir);
+    struct stat dst_st;
+    int exists = (stat(dp, &dst_st) == 0 && S_ISREG(dst_st.st_mode) && dst_st.st_size > 1024);
+    if (exists && !force_restore) return 0;
+
+    char exep[1024];
+    snprintf(exep, sizeof(exep), "%s/FL27 Switcher.exe", game_dir);
+    FILE *fp = fopen(exep, "rb");
+    if (!fp) {
+        if (msg && msg_sz) snprintf(msg, msg_sz, "FL27 Switcher.exe not found");
+        return -1;
+    }
+    SwBundleIndex idx;
+    if (sw_index_bundle(fp, &idx) != 0) {
+        fclose(fp);
+        if (msg && msg_sz) snprintf(msg, msg_sz, "Failed to read FL27 Switcher.exe bundle");
+        return -2;
+    }
+    if (exists && force_restore) {
+        snprintf(bak, sizeof(bak), "%s/EDIT00000000.bak", save_dir);
+        uint64_t bdone = 0, blast = 0;
+        (void)spfl_copy_file_chunked(dp, bak, &bdone, (uint64_t)dst_st.st_size, NULL, NULL, NULL, &blast);
+    }
+    int rc = sw_extract_res(fp, &idx, "FL27Switcher.Resources.EDIT00000000", dp);
+    fclose(fp);
+    if (msg && msg_sz) {
+        if (rc == 0)
+            snprintf(msg, msg_sz, exists ? "Restored stock FL27 EDIT00000000 (old saved as .bak)"
+                                         : "Installed official FL27 EDIT00000000!");
+        else
+            snprintf(msg, msg_sz, "Failed to extract stock EDIT00000000 (%d)", rc);
+    }
+    return rc;
+}
+
 #endif

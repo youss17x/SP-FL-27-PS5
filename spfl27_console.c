@@ -1651,7 +1651,10 @@ static int prepare_for_play(const char *root, const char *app, const char *game_
         spfl_ensure_sider_cpk_padding(game_dir);
     }
     spfl_quarantine_conflict_dlls(game_dir);
-    if (!is_pes21) spfl_ensure_download_placeholders(game_dir);
+    if (!is_pes21) {
+        spfl_ensure_download_placeholders(game_dir);
+        (void)spfl_switcher_ensure_edit(root, game_dir, 0, NULL, 0);
+    }
     sider_sync_online_mode(game_dir, cfg->online_mode, is_pes21);
     if (!is_pes21) spfl_sync_sys_ini(root, game_dir, use_pesbul);
     else           spfl_sync_cpy_ini(root, game_dir, pes21_pesbul);
@@ -2855,7 +2858,7 @@ static int mic_test_ui_cb(const char *title, const char *detail, float level, vo
     return 0;
 }
 
-static void run_fl27_switcher(uint32_t *pixels, const SpflFont *font, int active_game,
+static void run_fl27_switcher(uint32_t *pixels, const SpflFont *font, const char *root, int active_game,
                               const char *game_dir, int enter, char *tool_msg, size_t msg_sz)
 {
     SpflSwitcherCfg orig, cur_sw;
@@ -2865,9 +2868,10 @@ static void run_fl27_switcher(uint32_t *pixels, const SpflFont *font, int active
         return;
     }
     cur_sw = orig;
+    int restore_edit = 0;
 
     int sel = 0;
-    const int nrows = 7;
+    const int nrows = 8;
     uint32_t accept = (enter == 0) ? PAD_CIRCLE : PAD_CROSS;
     uint32_t back   = (enter == 0) ? PAD_CROSS  : PAD_CIRCLE;
     uint32_t prev = (g_pad_status == PW_OK && pw_pad_ps5_read(&g_pad) == PW_OK)
@@ -2877,13 +2881,13 @@ static void run_fl27_switcher(uint32_t *pixels, const SpflFont *font, int active
     char status_line[160] = "Ready — choose any options below and apply to update CPK & Lua files.";
 
     for (;;) {
-        int has_changes = (memcmp(&orig, &cur_sw, sizeof(orig)) != 0);
+        int has_changes = (memcmp(&orig, &cur_sw, sizeof(orig)) != 0) || restore_edit;
         if (dirty) {
             SpflCanvas c = { pixels, 1920, 1080, 1920, 0 };
             draw_background(&c, active_game);
             draw_round_rect(&c, 0.0f, 0.0f, 1920.0f, 1080.0f, 0.0f, th.scrim);
 
-            float px = 300.0f, py = 110.0f, pw = 1320.0f, ph = 820.0f;
+            float px = 300.0f, py = 95.0f, pw = 1320.0f, ph = 855.0f;
             draw_shadow(&c, px, py, pw, ph, 26.0f, 40.0f, rgba(0, 0, 0, 190));
             draw_shadow(&c, px - 2.0f, py - 2.0f, pw + 4.0f, ph + 4.0f, 28.0f, 26.0f, th.panel_glow);
             draw_round_rect(&c, px, py, pw, ph, 24.0f, th.panel_bg);
@@ -2891,19 +2895,20 @@ static void run_fl27_switcher(uint32_t *pixels, const SpflFont *font, int active
 
             const char *hdr = has_changes
                 ? "FL27 SWITCHER  •  PS5 NATIVE  (* Unsaved Changes)"
-                : "FL27 SWITCHER  •  PS5 NATIVE  (All 7 Official Options)";
-            draw_text(&c, font, 32.0f, 960, (int)(py + 58.0f), rgba(255, 255, 255, 255), hdr, 1);
+                : "FL27 SWITCHER  •  PS5 NATIVE  (Official FL27 Options)";
+            draw_text(&c, font, 32.0f, 960, (int)(py + 56.0f), rgba(255, 255, 255, 255), hdr, 1);
 
-            static const char *const labels[7] = {
+            static const char *const labels[8] = {
                 "Gameplay Engine  (Data/dt18_all.cpk)",
                 "Menu & Scoreboard Theme Color  (CPK + Lua)",
                 "Render Lighting Profile  (LUT)",
                 "Controller Button Icons  (HUD)",
                 "Classic Teams & Legends  (Career / Edit)",
                 "Lockdown Mode  (Empty Stadiums)",
-                "Replay Cutscenes  (Goals / Highlights)"
+                "Replay Cutscenes  (Goals / Highlights)",
+                "Official Database  (Stock EDIT00000000)"
             };
-            const char *vals[7];
+            const char *vals[8];
             vals[0] = k_sw_gp_labels[cur_sw.gameplay % 7];
             vals[1] = k_sw_theme_lbl[cur_sw.theme % 7];
             vals[2] = k_sw_lut_lbl[cur_sw.lighting % 3];
@@ -2911,8 +2916,9 @@ static void run_fl27_switcher(uint32_t *pixels, const SpflFont *font, int active
             vals[4] = cur_sw.classics ? "ON (Unlocked)" : "OFF (Stock)";
             vals[5] = cur_sw.lockdown ? "ON" : "OFF";
             vals[6] = cur_sw.replay ? "ON" : "OFF";
+            vals[7] = restore_edit ? "Restore Stock (v1.20)" : "Keep Current";
 
-            float ry = py + 100.0f, rh = 68.0f, gap = 12.0f;
+            float ry = py + 94.0f, rh = 64.0f, gap = 10.0f;
             for (int i = 0; i < nrows; i++) {
                 float y = ry + (float)i * (rh + gap);
                 draw_setting_row(&c, font, &th, px + 36.0f, y, pw - 72.0f, rh, i == sel,
@@ -2968,6 +2974,7 @@ static void run_fl27_switcher(uint32_t *pixels, const SpflFont *font, int active
             case 4: cur_sw.classics   = !cur_sw.classics; break;
             case 5: cur_sw.lockdown   = !cur_sw.lockdown; break;
             case 6: cur_sw.replay     = !cur_sw.replay; break;
+            case 7: restore_edit      = !restore_edit; break;
             default: break;
             }
             spfl_ds_sfx_play(SPFL_SFX_SWITCH);
@@ -2975,15 +2982,22 @@ static void run_fl27_switcher(uint32_t *pixels, const SpflFont *font, int active
         } else if (pressed & PAD_SQUARE) {
             SpflProgCtx pctx = { pixels, font, active_game };
             draw_progress_cb("Applying FL27 Switcher...", "Extracting selected CPK & Lua files...", 0.5f, &pctx);
-            (void)spfl_switcher_apply(game_dir, &orig, &cur_sw, status_line, sizeof(status_line));
+            if (memcmp(&orig, &cur_sw, sizeof(orig)) != 0)
+                (void)spfl_switcher_apply(game_dir, &orig, &cur_sw, status_line, sizeof(status_line));
+            if (restore_edit)
+                (void)spfl_switcher_ensure_edit(root, game_dir, 1, status_line, sizeof(status_line));
             orig = cur_sw;
+            restore_edit = 0;
             spfl_ds_sfx_play(SPFL_SFX_CONFIRM);
             dirty = 1;
         } else if (pressed & back) {
             if (has_changes) {
                 SpflProgCtx pctx = { pixels, font, active_game };
                 draw_progress_cb("Applying FL27 Switcher...", "Extracting selected CPK & Lua files...", 0.5f, &pctx);
-                (void)spfl_switcher_apply(game_dir, &orig, &cur_sw, tool_msg, msg_sz);
+                if (memcmp(&orig, &cur_sw, sizeof(orig)) != 0)
+                    (void)spfl_switcher_apply(game_dir, &orig, &cur_sw, tool_msg, msg_sz);
+                if (restore_edit)
+                    (void)spfl_switcher_ensure_edit(root, game_dir, 1, tool_msg, msg_sz);
             } else {
                 snprintf(tool_msg, msg_sz, "FL27 Switcher: %s | %s | %s",
                          k_sw_gp_labels[cur_sw.gameplay % 7],
@@ -3371,7 +3385,7 @@ void spfl27_console_run(const char *root, const char *app, void (*play_fn)(const
                     (void)tool_check_sider_log(cur_game_dir, tool_msg, sizeof(tool_msg));
                 else if (set_row == MOD_ROW_GAMEPLAY) {
                     if (!is_pes21) {
-                        run_fl27_switcher(pixels, &font, active_game, cur_game_dir, enter, tool_msg, sizeof(tool_msg));
+                        run_fl27_switcher(pixels, &font, root, active_game, cur_game_dir, enter, tool_msg, sizeof(tool_msg));
                         prev_buttons = (g_pad_status == PW_OK && pw_pad_ps5_read(&g_pad) == PW_OK)
                                            ? g_pad.core.previous_buttons : 0;
                     } else {
