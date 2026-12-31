@@ -538,11 +538,46 @@ static void sider_sync_online_mode(const char *game_dir, int online_mode, int is
 
     int pesbul_on = (!is_pes21 && online_mode == 2);
     int nobk_on   = (!is_pes21 && online_mode == 1);
+    const char *want_exe = is_pes21 ? "\\PES2021.exe"
+                                    : (pesbul_on ? "\\FL_2027_Online.exe" : "\\FL_2027.exe");
+
+    /* Pre-scan to see if [sider] header or exe.name is missing (if either is
+     * missing, sider.dll ignores the ini or unloads immediately on FL_2027.exe). */
+    int has_sider_hdr = 0, has_exe_name = 0;
+    {
+        const char *sp = (const char *)buf;
+        while (*sp) {
+            const char *seol = strchr(sp, '\n');
+            size_t slen = seol ? (size_t)(seol - sp) : strlen(sp);
+            char sline[256];
+            size_t scl = slen < sizeof(sline) - 1 ? slen : sizeof(sline) - 1;
+            memcpy(sline, sp, scl);
+            sline[scl] = 0;
+            while (scl > 0 && (sline[scl - 1] == '\r' || sline[scl - 1] == ' ' || sline[scl - 1] == '\t'))
+                sline[--scl] = 0;
+            char *st = sline;
+            while (*st == ' ' || *st == '\t') st++;
+            if (spfl_ci_strstr(st, "[sider]") == st) has_sider_hdr = 1;
+            if (*st != ';' && spfl_ci_strstr(st, "exe.name")) has_exe_name = 1;
+            sp = seol ? seol + 1 : sp + strlen(sp);
+        }
+    }
+
     size_t cap = len + 4096;
     char *out = malloc(cap);
     if (!out) { free(buf); return; }
     size_t olen = 0;
-    int seen_lua = 0, seen_cpk = 0;
+    int seen_lua = 0, seen_cpk = 0, inserted_exe = has_exe_name;
+
+    if (!has_sider_hdr) {
+        int n = snprintf(out + olen, cap - olen, "[sider]\r\n");
+        if (n > 0 && (size_t)n < cap - olen) olen += (size_t)n;
+        if (!inserted_exe) {
+            n = snprintf(out + olen, cap - olen, "\texe.name = \"%s\"\r\n", want_exe);
+            if (n > 0 && (size_t)n < cap - olen) olen += (size_t)n;
+            inserted_exe = 1;
+        }
+    }
 
     const char *p = (const char *)buf;
     while (*p) {
@@ -557,10 +592,10 @@ static void sider_sync_online_mode(const char *game_dir, int online_mode, int is
         char *trim = line;
         while (*trim == ' ' || *trim == '\t') trim++;
 
+        int is_sider_hdr_line = (spfl_ci_strstr(trim, "[sider]") == trim);
         if (spfl_ci_strstr(trim, "exe.name")) {
-            snprintf(line, sizeof(line), "\texe.name = \"%s\"",
-                     is_pes21 ? "\\PES2021.exe"
-                              : (pesbul_on ? "\\FL_2027_Online.exe" : "\\FL_2027.exe"));
+            snprintf(line, sizeof(line), "\texe.name = \"%s\"", want_exe);
+            inserted_exe = 1;
         } else if (!is_pes21 && spfl_ci_strstr(trim, "FL27OnlineMenu.lua")) {
             seen_lua = 1;
             snprintf(line, sizeof(line), "%s\tlua.module = \"FL27OnlineMenu.lua\"",
@@ -600,6 +635,11 @@ static void sider_sync_online_mode(const char *game_dir, int online_mode, int is
             olen += nl;
             out[olen++] = '\r';
             out[olen++] = '\n';
+        }
+        if (is_sider_hdr_line && !inserted_exe) {
+            int n = snprintf(out + olen, cap - olen, "\texe.name = \"%s\"\r\n", want_exe);
+            if (n > 0 && (size_t)n < cap - olen) olen += (size_t)n;
+            inserted_exe = 1;
         }
         p = eol ? eol + 1 : p + strlen(p);
     }
@@ -766,13 +806,16 @@ static void spfl_sync_cpy_ini(const char *root, const char *game_dir, int pesbul
     free(buf);
 }
 
-/* ---- Count installed Stadium Packs in SiderAddons/content/stadium-server ---- */
+/* ---- Count installed Stadium Packs in content/stadiums or content/stadium-server ---- */
 static int spfl_count_stadium_packs(const char *game_dir)
 {
     if (!game_dir || !game_dir[0]) return 0;
     static const char *const rels[] = {
+        "SiderAddons/content/stadiums",
         "SiderAddons/content/stadium-server",
+        "sider/content/stadiums",
         "sider/content/stadium-server",
+        "content/stadiums",
         "content/stadium-server",
         NULL
     };
@@ -1766,15 +1809,23 @@ static int tool_check_stadium_server(const char *game_dir, char *msg, size_t msg
         return -1;
     }
     char std_root[1024];
-    const char *cands[2] = { "SiderAddons/content/stadium-server", "content/stadium-server" };
+    static const char *const cands[] = {
+        "SiderAddons/content/stadiums",
+        "SiderAddons/content/stadium-server",
+        "sider/content/stadiums",
+        "sider/content/stadium-server",
+        "content/stadiums",
+        "content/stadium-server",
+        NULL
+    };
     std_root[0] = 0;
-    for (int i = 0; i < 2; i++) {
+    for (int i = 0; cands[i]; i++) {
         char t[1024];
         snprintf(t, sizeof(t), "%s/%s", game_dir, cands[i]);
         if (spfl_is_dir(t)) { snprintf(std_root, sizeof(std_root), "%s", t); break; }
     }
     if (!std_root[0]) {
-        snprintf(msg, msg_sz, "No stadium-server folder found (Sider stadiums not installed)");
+        snprintf(msg, msg_sz, "No stadiums / stadium-server folder found (Sider stadiums not installed)");
         return -1;
     }
     int total = 0, missing = 0;
