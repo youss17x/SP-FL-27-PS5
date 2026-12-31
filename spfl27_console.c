@@ -2916,7 +2916,7 @@ static void run_fl27_switcher(uint32_t *pixels, const SpflFont *font, const char
             vals[4] = cur_sw.classics ? "ON (Unlocked)" : "OFF (Stock)";
             vals[5] = cur_sw.lockdown ? "ON" : "OFF";
             vals[6] = cur_sw.replay ? "ON" : "OFF";
-            vals[7] = restore_edit ? "Restore Stock (v1.20)" : "Keep Current";
+            vals[7] = restore_edit ? "Restore v1.20" : "Keep Current";
 
             float ry = py + 94.0f, rh = 64.0f, gap = 10.0f;
             for (int i = 0; i < nrows; i++) {
