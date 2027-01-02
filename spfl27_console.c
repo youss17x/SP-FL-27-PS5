@@ -2645,11 +2645,15 @@ static void render_settings(SpflCanvas *c, const SpflFont *font, int tab, int ro
                                    : g_gfx_preset_labels[(cfg->gfx_preset > 0 && cfg->gfx_preset < SPFL_GFX_PRESET_COUNT)
                                                          ? cfg->gfx_preset : 0];
         vals[GFX_ROW_RES]          = g_resolutions[cfg->res_idx].label;
-        vals[GFX_ROW_FG]           = cfg->framegen ? "ON  (120Hz)" : L->off_lbl;
+        char fg_v[48], vs1_v[48], vs2_v[48];
+        snprintf(fg_v,  sizeof(fg_v),  "%s (120Hz)", L->on_lbl);
+        snprintf(vs1_v, sizeof(vs1_v), "%s 1", L->on_lbl);
+        snprintf(vs2_v, sizeof(vs2_v), "%s 2", L->on_lbl);
+        vals[GFX_ROW_FG]           = cfg->framegen ? fg_v : L->off_lbl;
         vals[GFX_ROW_INGAME_FPS]   = cfg->fps_ingame ? "60 FPS" : "30 FPS";
         vals[GFX_ROW_REPLAY_FPS]   = cfg->fps_replay ? "60 FPS" : "30 FPS";
         vals[GFX_ROW_HDR]          = cfg->hdr ? L->on_lbl : L->off_lbl;
-        vals[GFX_ROW_VSYNC]        = cfg->vsync == 0 ? L->off_lbl : (cfg->vsync == 2 ? "Enable 2" : "Enable 1");
+        vals[GFX_ROW_VSYNC]        = cfg->vsync == 0 ? L->off_lbl : (cfg->vsync == 2 ? vs2_v : vs1_v);
         vals[GFX_ROW_HUD]          = cfg->fps_hud == 1 ? "FPS + Ping"
                                    : (cfg->fps_hud == 2 ? "Ping Only"
                                    : (cfg->fps_hud == 3 ? "FPS Only" : L->off_lbl));
@@ -2686,16 +2690,22 @@ static void render_settings(SpflCanvas *c, const SpflFont *font, int tab, int ro
             L->row_weather,
         };
         const char *vals[ONL_ROW_COUNT];
+        char udp_def[64], vol_def[64], sider_on_v[64];
+        snprintf(udp_def,    sizeof(udp_def),    "5739 (%s)", L->val_default);
+        snprintf(vol_def,    sizeof(vol_def),    "100%% (%s)", L->val_default);
+        snprintf(sider_on_v, sizeof(sider_on_v), "%s (L3+R3)", L->on_lbl);
         vals[ONL_ROW_ONLINE]      = cfg->online_mode == 2 ? (is_pes21 ? "Online (PESBUL)" : "PESBUL Online")
                                   : (cfg->online_mode == 1 ? "NOBK Online" : L->val_off_fast);
-        vals[ONL_ROW_UDP_PORT]    = g_udp_port_labels[(cfg->udp_port_idx >= 0 && cfg->udp_port_idx < SPFL_UDP_PORT_COUNT)
+        vals[ONL_ROW_UDP_PORT]    = (cfg->udp_port_idx == 0) ? udp_def
+                                  : g_udp_port_labels[(cfg->udp_port_idx > 0 && cfg->udp_port_idx < SPFL_UDP_PORT_COUNT)
                                                       ? cfg->udp_port_idx : 0];
         vals[ONL_ROW_VOICE]       = cfg->voice_chat == 2 ? L->val_friendly_only
                                   : (cfg->voice_chat == 1 ? L->val_all_matches : L->off_lbl);
         vals[ONL_ROW_VOICE_OUT]   = cfg->voice_output == 0 ? L->val_ds_speaker
                                   : (cfg->voice_output == 1 ? L->val_headset : L->val_tv_audio);
-        vals[ONL_ROW_VOICE_VOL]   = g_voice_vol_labels[(cfg->voice_volume >= 0 && cfg->voice_volume < 5) ? cfg->voice_volume : 2];
-        vals[ONL_ROW_SIDER]       = cfg->sider_on ? "ON (L3+R3)" : L->off_lbl;
+        vals[ONL_ROW_VOICE_VOL]   = (cfg->voice_volume == 2) ? vol_def
+                                  : g_voice_vol_labels[(cfg->voice_volume >= 0 && cfg->voice_volume < 5) ? cfg->voice_volume : 2];
+        vals[ONL_ROW_SIDER]       = cfg->sider_on ? sider_on_v : L->off_lbl;
         vals[ONL_ROW_OVERLAY]     = sider->loaded ? (sider->overlay ? L->on_lbl : L->off_lbl) : "No sider.ini";
         vals[ONL_ROW_STADIUMS]    = sider->loaded ? (sider->stadiums ? L->on_lbl : L->off_lbl) : "No sider.ini";
         vals[ONL_ROW_SCOREBOARDS] = sider->loaded ? (sider->scoreboards ? L->on_lbl : L->off_lbl) : "No sider.ini";

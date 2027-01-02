@@ -785,6 +785,8 @@ static int spfl_shape_utf8_to_visual(const char *utf8, uint32_t *vis, int cap)
             else if (cp == ')') cp = '(';
             else if (cp == '[') cp = ']';
             else if (cp == ']') cp = '[';
+            else if (cp == '<') cp = '>';
+            else if (cp == '>') cp = '<';
             shaped[sn++] = cp;
             continue;
         }
