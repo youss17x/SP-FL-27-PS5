@@ -1330,7 +1330,7 @@ void spfl27_apply_game_env(const char *root)
         snprintf(gdir, sizeof(gdir), "%s/game/%s", root,
                  game == GAME_PES21 ? "eFootball PES 2021" : "SP Football Life 2027");
         spfl_ds_set_night_mode(cfg.ds_night_mode);
-        spfl_apply_camera_preset(gdir, cfg.cam_preset);
+        if (cfg.cam_preset > 0) spfl_apply_camera_preset(gdir, cfg.cam_preset);
         int voice_on = (cfg.voice_chat > 0 && cfg.online_mode > 0);
         if (voice_on) {
             spfl_voice_start(pdir, gdir, cfg.voice_chat, cfg.voice_output,
