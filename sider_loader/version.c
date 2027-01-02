@@ -366,9 +366,20 @@ static HRESULT STDMETHODCALLTYPE hook_CreateTextLayout(
         if (has_bracket || is_searching) {
             InterlockedExchange(&g_in_search_ui, is_searching ? 1 : 0);
         }
-        if (has_bracket) {
+        if (has_bracket || wcs_match_ci(string, len, L"sider ", 6)) {
             WCHAR buf[8192];
-            UINT32 new_len = translate_sider_prompts(string, len, buf, 8192);
+            UINT32 new_len = has_bracket ? translate_sider_prompts(string, len, buf, 7900)
+                                         : (len < 7900 ? (wmemcpy(buf, string, len), len) : 7900);
+            if (wcs_match_ci(string, len, L"sider ", 6)) {
+                static const WCHAR legend[] =
+                    L"\nPS5: [L1/R1] Module  \x2022  [D\x25C4/\x25BA / L-Stick] Prev/Next  \x2022  [L2/R2] -/+  \x2022  [L3+R3] Close";
+                UINT32 llen = (UINT32)(sizeof(legend) / sizeof(legend[0]) - 1);
+                if (new_len + llen < 8190) {
+                    wmemcpy(buf + new_len, legend, llen);
+                    new_len += llen;
+                }
+            }
+            buf[new_len] = 0;
             return g_real_CreateTextLayout(This, buf, new_len, format, max_w, max_h, layout);
         }
     }
@@ -508,6 +519,9 @@ static void send_vkey(WORD vk)
 {
     INPUT in[2];
     WORD scan = (WORD)MapVirtualKeyW(vk, MAPVK_VK_TO_VSC);
+    if (vk == VK_OEM_3)     scan = 0x29; /* US grave/tilde (~) regardless of host keyboard layout */
+    if (vk == VK_OEM_MINUS) scan = 0x0C;
+    if (vk == VK_OEM_PLUS)  scan = 0x0D;
     DWORD ext = (vk == VK_PRIOR || vk == VK_NEXT || vk == VK_DELETE ||
                  vk == VK_UP || vk == VK_DOWN || vk == VK_LEFT || vk == VK_RIGHT)
                 ? KEYEVENTF_EXTENDEDKEY : 0;
@@ -521,7 +535,7 @@ static void send_vkey(WORD vk)
     in[1].ki.wScan = scan;
     in[1].ki.dwFlags = ext | KEYEVENTF_KEYUP;
     SendInput(1, &in[0], sizeof(INPUT));
-    Sleep(20);
+    Sleep(38);
     SendInput(1, &in[1], sizeof(INPUT));
 }
 
@@ -620,8 +634,8 @@ static DWORD WINAPI sider_loader_thread(LPVOID unused)
             prev_hud_combo   = hud_combo;
             BOOL l2 = (st.Gamepad.bLeftTrigger > 120);
             BOOL r2 = (st.Gamepad.bRightTrigger > 120);
-            BOOL dl = (cur & BTN_DPAD_LEFT) != 0;
-            BOOL dr = (cur & BTN_DPAD_RIGHT) != 0;
+            BOOL dl = ((cur & BTN_DPAD_LEFT) != 0)  || (st.Gamepad.sThumbLX < -20000);
+            BOOL dr = ((cur & BTN_DPAD_RIGHT) != 0) || (st.Gamepad.sThumbLX >  20000);
             BOOL rs_u = (st.Gamepad.sThumbRY >  20000);
             BOOL rs_d = (st.Gamepad.sThumbRY < -20000);
             BOOL rs_r = (st.Gamepad.sThumbRX >  20000);
@@ -665,7 +679,9 @@ static DWORD WINAPI sider_loader_thread(LPVOID unused)
                     if (edge & BTN_X)          send_vkey('8');
                     if (edge & BTN_B)          send_vkey('0');
                     if (edge & BTN_A)          send_vkey('7');
+                    if (edge & BTN_DPAD_UP)    send_vkey(VK_UP);
                     if (edge & BTN_DPAD_DOWN)  send_vkey(VK_DELETE);
+                    if (edge & BTN_START)      send_vkey(VK_RETURN);
 
                     /* Right Stick: 3 (Time), 4 (Weather), 5 (Effects), 6 (Home Kit / Season) */
                     if (rs_u && !prev_rs_u)    send_vkey('3');
@@ -673,12 +689,9 @@ static DWORD WINAPI sider_loader_thread(LPVOID unused)
                     if (rs_d && !prev_rs_d)    send_vkey('5');
                     if (rs_l && !prev_rs_l)    send_vkey('6');
 
-                    /* L3 tap -> '2' (Kit Editor), R3 tap -> F3 (Search), only if L3+R3 wasn't used */
+                    /* L3 tap -> '2' (Kit Editor), R3 tap -> F3 (Search); hook_CreateTextLayout tracks Search state */
                     if (!combo_used && (rel & BTN_L3)) send_vkey('2');
-                    if (!combo_used && (rel & BTN_R3)) {
-                        InterlockedExchange(&g_in_search_ui, 1);
-                        send_vkey(VK_F3);
-                    }
+                    if (!combo_used && (rel & BTN_R3)) send_vkey(VK_F3);
 
                     /* L2 / R2 -> '-' / '+' (VK_OEM_MINUS / VK_OEM_PLUS) with hold-to-repeat
                      * for Sider camera.lua (Zoom, Height, Angle, etc.). */
