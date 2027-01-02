@@ -184,6 +184,15 @@ typedef struct SpflLang {
     const char *snap_choose;
     const char *snap_save;
     const char *snap_restore;
+    /* Final 100% Audit Polish */
+    const char *val_light;
+    const char *val_strong;
+    const char *val_dim_quiet;
+    const char *val_hold_l1;
+    const char *val_install_addons;
+    const char *prog_working;
+    const char *prog_applying_sw;
+    const char *home_not_found_usb;
 } SpflLang;
 
 static const SpflLang g_spfl_langs[8] = {
@@ -238,7 +247,10 @@ static const SpflLang g_spfl_langs[8] = {
         "Thank you for your support!",
         "1 / 2  •  UP / DOWN to switch", "2 / 2  •  UP / DOWN to switch",
         "INTERNAL SSD SAVE SNAPSHOTS", "Snapshot Slot", "Saved", "Empty",
-        "Choose Slot", "Save Snapshot", "Restore Slot"
+        "Choose Slot", "Save Snapshot", "Restore Slot",
+        "Light (Sprint)", "Strong (Pro)", "ON (Dim + Quiet)", "ON (Hold L1)",
+        "Install via Add-ons", "Working...", "Applying FL27 Switcher...",
+        "Game not found — connect USB & press Triangle"
     },
     /* 1: Arabic */
     {
@@ -291,7 +303,10 @@ static const SpflLang g_spfl_langs[8] = {
         "شكراً جزيلاً لدعمك!",
         "1 / 2  •  أعلى / أسفل للتبديل", "2 / 2  •  أعلى / أسفل للتبديل",
         "نقاط الحفظ السريعة على SSD", "خانة الحفظ", "محفوظ", "فارغ",
-        "اختر خانة", "حفظ نقطة", "استعادة"
+        "اختر خانة", "حفظ نقطة", "استعادة",
+        "خفيف (جري)", "قوي (احترافي)", "تشغيل (خافت وهادئ)", "تشغيل (اضغط L1)",
+        "ثبّتها من الإضافات", "جاري العمل...", "جاري تطبيق FL27 Switcher...",
+        "اللعبة غير موجودة — وصّل USB واضغط مثلث"
     },
     /* 2: French */
     {
@@ -344,7 +359,10 @@ static const SpflLang g_spfl_langs[8] = {
         "Merci pour votre soutien !",
         "1 / 2  •  HAUT / BAS pour changer", "2 / 2  •  HAUT / BAS pour changer",
         "SAUVEGARDES RAPIDES SSD", "Emplacement", "Sauvé", "Vide",
-        "Choisir", "Sauvegarder", "Restaurer"
+        "Choisir", "Sauvegarder", "Restaurer",
+        "Léger (Sprint)", "Fort (Pro)", "OUI (Calme)", "OUI (Maintenir L1)",
+        "Installer via Add-ons", "En cours...", "Application FL27 Switcher...",
+        "Jeu introuvable — branchez l'USB et appuyez sur Triangle"
     },
     /* 3: Spanish */
     {
@@ -397,7 +415,10 @@ static const SpflLang g_spfl_langs[8] = {
         "¡Gracias por tu apoyo!",
         "1 / 2  •  ARRIBA / ABAJO para cambiar", "2 / 2  •  ARRIBA / ABAJO para cambiar",
         "GUARDADOS RÁPIDOS SSD", "Ranura", "Guardado", "Vacío",
-        "Elegir", "Guardar", "Restaurar"
+        "Elegir", "Guardar", "Restaurar",
+        "Suave (Sprint)", "Fuerte (Pro)", "SÍ (Silencioso)", "SÍ (Mantener L1)",
+        "Instalar en Add-ons", "Trabajando...", "Aplicando FL27 Switcher...",
+        "Juego no encontrado — conecta el USB y pulsa Triángulo"
     },
     /* 4: Portuguese */
     {
@@ -450,7 +471,10 @@ static const SpflLang g_spfl_langs[8] = {
         "Obrigado pelo seu apoio!",
         "1 / 2  •  CIMA / BAIXO para alternar", "2 / 2  •  CIMA / BAIXO para alternar",
         "SNAPSHOTS RÁPIDOS NO SSD", "Slot", "Salvo", "Vazio",
-        "Escolher", "Salvar", "Restaurar"
+        "Escolher", "Salvar", "Restaurar",
+        "Leve (Sprint)", "Forte (Pro)", "SIM (Silencioso)", "SIM (Segurar L1)",
+        "Instalar em Add-ons", "Processando...", "Aplicando FL27 Switcher...",
+        "Jogo não encontrado — conecte o USB e aperte Triângulo"
     },
     /* 5: Turkish */
     {
@@ -503,7 +527,10 @@ static const SpflLang g_spfl_langs[8] = {
         "Desteğiniz için teşekkürler!",
         "1 / 2  •  YUKARI / AŞAĞI ile değiştir", "2 / 2  •  YUKARI / AŞAĞI ile değiştir",
         "DAHİLİ SSD KAYIT NOKTALARI", "Kayıt Slotu", "Kayıtlı", "Boş",
-        "Slot Seç", "Kaydet", "Geri Yükle"
+        "Slot Seç", "Kaydet", "Geri Yükle",
+        "Hafif (Koşu)", "Güçlü (Pro)", "AÇIK (Sessiz)", "AÇIK (L1 Basılı)",
+        "Add-ons'tan Yükle", "İşleniyor...", "FL27 Switcher Uygulanıyor...",
+        "Oyun bulunamadı — USB bağlayın ve Üçgen'e basın"
     },
     /* 6: Italian */
     {
@@ -556,7 +583,10 @@ static const SpflLang g_spfl_langs[8] = {
         "Grazie per il tuo supporto!",
         "1 / 2  •  SU / GIÙ per cambiare", "2 / 2  •  SU / GIÙ per cambiare",
         "SALVATAGGI RAPIDI SSD", "Slot", "Salvato", "Vuoto",
-        "Scegli Slot", "Salva", "Ripristina"
+        "Scegli Slot", "Salva", "Ripristina",
+        "Leggero (Scatto)", "Forte (Pro)", "SÌ (Silenzioso)", "SÌ (Tieni L1)",
+        "Installa da Add-ons", "Attendere...", "Applicazione FL27 Switcher...",
+        "Gioco non trovato — collega USB e premi Triangolo"
     },
     /* 7: German */
     {
@@ -609,7 +639,10 @@ static const SpflLang g_spfl_langs[8] = {
         "Vielen Dank für deine Unterstützung!",
         "1 / 2  •  HOCH / RUNTER zum Wechseln", "2 / 2  •  HOCH / RUNTER zum Wechseln",
         "INTERNE SSD-SNAPSHOTS", "Slot", "Gespeichert", "Leer",
-        "Slot wählen", "Speichern", "Wiederherstellen"
+        "Slot wählen", "Speichern", "Wiederherstellen",
+        "Leicht (Sprint)", "Stark (Pro)", "EIN (Leise)", "EIN (L1 halten)",
+        "Über Add-ons laden", "Bitte warten...", "FL27 Switcher wird angewendet...",
+        "Spiel nicht gefunden — USB verbinden & Dreieck drücken"
     }
 };
 
