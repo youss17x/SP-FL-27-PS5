@@ -12,19 +12,27 @@ LAYOUT="$FOUNDATION/tooling/native/ps5-pie-high.ld"
 OBJ_DIR="$PW/build/native/obj"
 STUBS="$PW/build/native/import-stubs"
 
-TITLE_ID="PPSA27027"
-OUT_BUILD="$HERE/build"
+MODE="${1:-hb}"
+if [[ "$MODE" == "pkg" ]]; then
+    TITLE_ID="PPSA13026"
+    EXTRA_DEFS=(-DSPFL_STANDALONE_FL27=1)
+else
+    TITLE_ID="PPSA27027"
+    EXTRA_DEFS=()
+fi
+OUT_BUILD="$HERE/build_${TITLE_ID}"
 OUT_APP="$HERE/$TITLE_ID"
 
 mkdir -p "$OUT_BUILD" "$OUT_APP/sce_sys" "$OUT_APP/sce_module"
 
 CC=(env PS5_PAYLOAD_SDK="$SDK" sh "$FOUNDATION/tooling/prospero-clang18")
 COMMON=(
-    -DPW_BUILD_ID=\"spfl27-ps5-1.3.4\"
+    -DPW_BUILD_ID=\"spfl27-ps5-1.3.5\"
     -O2 -Wall -Wextra -Werror -ffunction-sections -fdata-sections
     -I"$PW/include" -I"$PW/src" -I"$PW/native" -I"$PW/native/ps5log" -I"$HERE"
     -DPW_WINE64_SCRIPT=0 -DPW_WINE64_SECONDS=0 -DPW_WINE64_SCRIPT_CYCLES=0 -DPW_WINE64_WAIT_WATCHDOG=0
     -DPW_TITLE_ID=\""$TITLE_ID"\"
+    "${EXTRA_DEFS[@]}"
 )
 
 echo "==> Compiling spfl27_console.c (pure prospero-win, zero PC5 deps)"

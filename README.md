@@ -20,6 +20,19 @@ Powered by [prospero-win](https://github.com/mpereiraesaa/prospero-win), with al
 
 ---
 
+## What's New in v1.3.5
+
+- **8-Language PS5 Launcher UI & Modern Arabic RTL Font:** Full translations (`Auto (PS5)`, English, Arabic, French, Spanish, Portuguese, Turkish, Italian, German) across Home, all 5 Settings tabs, FL27 Switcher, Sider Mod Manager, and Internal SSD Save Snapshots — complete with bundled `runtime/font_ar.ttf`, full Arabic RTL shaping, and mirrored brackets/arrows.
+- **PlayStation-Native Sider 7 DualSense Controls & Styling:**
+  - Crisp **official PlayStation button colors & bold styling** rendered directly inside Sider via `FW1FontWrapper` (`[ × ]` Blue, `[ ○ ]` Red, `[ □ ]` Pink, `[ ▲ ]` Green, `[ L3+R3 ]` Cyan, Gold shoulders/sticks) with uniform DirectWrite font sizing and a compact bottom PS5 legend bar.
+  - Intuitive mapping: **`L3 + R3`** Open/Close, **`L1 / R1`** Prev/Next Module, **`D-Pad` or `L-Stick ◄/►`** Browse, **`L2 / R2`** `-/+` (hold to repeat), **`✕`** = `9` (Auto/Manual / Prev Camera), **`□`** = `8` (Favorite / Reset Camera), **`▲`** = `7` (Save Favorite / Away Kit), **`○`** = `0` (Reload / Next Camera).
+  - Automatically disables Sider's built-in `LT/RT` module-switch hijack in `sider.ini` (both Offline & Online), fixes `R3` Search-mode lockout, and stops `OPTIONS` from pausing the game behind Sider.
+- **3D Add-on Stadium Fix ([#19](https://github.com/youss17x/SP-FL-27-PS5/issues/19)) & Auto-Mount Community Mods:** Automatically ensures `[sider]` + `exe.name = "\FL_2027.exe"` in `sider.ini`, auto-maps all 639 official SmokePatch stadiums, and auto-mounts custom `SiderAddons/livecpk/` folders & community Lua modules.
+- **FL27 Switcher Upgrades:** Added **BGM Pack Selector** (all 8 official SmokePatch BGM packs + Default), automatic stock `EDIT00000000` deployment on first launch + **Restore Stock v1.20** option, and automatic 6 KB dummy CPK placeholders so DualSense HUD icons (`SMK_Addcontrol.cpk`) and themes work even without the Facepack installed.
+- **Custom Game Path Override ([#22](https://github.com/youss17x/SP-FL-27-PS5/issues/22)):** Load FL 27 or PES 2021 from any custom SSD/USB/external path using `/data/spfl27/game_path.txt` or `/data/spfl27/game_path.ini` (plain path or `fl27_path=` / `pes21_path=`).
+- **Automatic Conflicting PC DLL Quarantine ([#20](https://github.com/youss17x/SP-FL-27-PS5/issues/20)):** Non-destructively renames leftover PC graphics hooks (`dxgi.dll`, `d3d11.dll`, ReShade, RenoDX, SpecialK, vkBasalt) to `*.disabled_ps5` on boot, preventing the 14 FPS lock when migrating a PC installation.
+- **Game-Aware PES 2021 Settings & Camera Preset Fixes:** Cleanly separates PES 2021 from FL27-only options (`FL27 Switcher`, unconfigured Sider module rows), writes Camera Angle Presets directly to `SiderAddons/camera.ini` (preserving manual Sider camera tweaks when set to `Default`), and syncs Language, Menu BGM, and Night Mode across both games.
+
 ## What's New in v1.3.4
 
 - **Match 30 Hz Frame-Limiter Fix ([#14](https://github.com/youss17x/SP-FL-27-PS5/issues/14)):** Fixed DXVK engaging an implicit ~30 Hz frame-rate limiter during matches when **In-Game FPS = 60** is selected (`dxgi.maxFrameRate = -1` and explicit `dxgi.syncInterval` in `/data/spfl27/dxvk.conf`, active even when AF16 is OFF).
@@ -78,7 +91,7 @@ Powered by [prospero-win](https://github.com/mpereiraesaa/prospero-win), with al
 
 ## Putting it on the PS5
 
-1. Download **`PPSA27027-FL27-PES21-PS5-v1.3.4.zip`** from this repo's [Releases](../../releases) page and unzip it (or install/update directly from **ProsperoStore**).
+1. Download **`PPSA27027-FL27-PES21-PS5-v1.3.5.zip`** from this repo's [Releases](../../releases) page and unzip it (or install/update directly from **NextPort Store**).
 2. Copy the `PPSA27027` folder to `/data/homebrew/PPSA27027` on your PS5 over FTP (keep `0755` permissions on `eboot.bin`, `lapy.elf`, and `.prx` files). ShadowMount+ adds the **FL 27 & PES 21** tile to the Home screen.
 3. Place your game folder(s) in any of these locations:
 
@@ -87,7 +100,7 @@ Powered by [prospero-win](https://github.com/mpereiraesaa/prospero-win), with al
    | **SP Football Life 2027** | `SP Football Life 2027` | `/data/spfl27/game/SP Football Life 2027/` (SSD) or `USB:/SP Football Life 2027/` |
    | **eFootball PES 2021** | `eFootball PES 2021` | `/data/spfl27/game/eFootball PES 2021/` (SSD) or `USB:/eFootball PES 2021/` |
 
-   *(You can also copy either game from USB to Internal SSD directly inside **SETTINGS → TOOLS & PATCHES**!)*
+   *(You can also copy either game from USB to Internal SSD directly inside **SETTINGS → SAVES & SYSTEM**, or specify any custom path in `/data/spfl27/game_path.txt` / `/data/spfl27/game_path.ini` using a plain path or `fl27_path=` / `pes21_path=`!)*
 
 4. Open **FL 27 & PES 21** from the PS5 Home screen, press **`L1 / R1`** to pick your game, adjust **SETTINGS** if desired, and press **PLAY**.
 
@@ -105,13 +118,13 @@ Powered by [prospero-win](https://github.com/mpereiraesaa/prospero-win), with al
 | **`Touchpad Click`** | Open native **PS5 On-Screen Keyboard** |
 | **`L1 + R3`** | Quick toggle **Voice Chat** ON / OFF mid-match |
 | **`DualSense Mute Button`** | Hardware mute/unmute mic (live Red-Slashed HUD indicator) |
-| **`L3 + R3`** | Toggle **Sider Overlay** (Stadiums, Scoreboards, Kits, Camera...) |
+| **`L3 + R3`** | Open / Close **Sider Overlay** (Stadiums, Scoreboards, Kits, Camera...) |
 | **`L1 / R1`** (while Sider is open) | Switch Sider module (`~` / `1`) |
-| **`D-Pad`** (while Sider is open) | Browse stadiums / kits / balls (`PageUp` / `PageDown` / `Up` / `Down`) |
+| **`D-Pad` or `L-Stick ◄/►`** (while Sider is open) | Browse stadiums / kits / balls (`PageUp` / `PageDown` / `Up` / `DEL`) |
 | **`L2 / R2`** (while Sider is open) | Decrease / Increase **Camera** & Kit values (`-` / `+`, hold to repeat) |
-| **`△ / ○ / □ / ✕`** (while Sider is open) | `9` / `0` / `8` / `7` (Camera property, Manual/Auto, Restore, Favorite, Away Kit) |
+| **`✕ / □ / ▲ / ○`** (while Sider is open) | `9` / `8` / `7` / `0` (Auto-Manual & Prev Camera / Favorite & Reset / Save Favorite & Away Kit / Reload & Next Camera) |
 | **`Right Stick ▲ / ► / ▼ / ◄`** (while Sider is open) | `3` / `4` / `5` / `6` (Time of Day, Weather, Effects, Home Kit / Season) |
-| **`L3` / `R3` tap** (while Sider is open) | `2` (Kit Editor) / `F3` (Search — use `Touchpad` to type, `OPTIONS` = `Enter`) |
+| **`L3` / `R3` tap** (while Sider is open) | `2` (Kit Editor) / `F3` (Search — use `Touchpad` to type, `OPTIONS` = Confirm, `R3` = Cancel) |
 | **`Options + Create`** (hold 1s) | Close game and return to launcher |
 | **`L1` or `Options`** (hold on boot) | Open launcher menu when **Quick Launch** is enabled |
 
@@ -121,8 +134,10 @@ All runtime data, saves, and settings live cleanly in `/data/spfl27`.
 
 | Path | What |
 | --- | --- |
-| `spfl27_console.c` | Dual-game PS5 Hub UI (`FL 27 & PES 21`), per-game themed 3-tab Settings, per-game animated Splash Screens, DualSense Lightbar, and `settings.dat` writer |
-| `spfl27_tools.h` | Sider Mod Manager, Save Backup/Restore, Patch/Update Installer, Gameplay Switcher, and USB-to-SSD copier |
+| `spfl27_console.c` | Dual-game PS5 Hub UI (`FL 27 & PES 21`), per-game themed 5-tab Settings, per-game animated Splash Screens, DualSense Lightbar, and `settings.dat` writer |
+| `spfl27_lang.h` | 8-language PS5 launcher localization (`EN/AR/FR/ES/PT/TR/IT/DE`) with full Arabic RTL shaping & bracket mirroring |
+| `spfl27_switcher.h` | Native PS5 FL27 Switcher (Gameplay, Theme, LUT, HUD Icons, Classics, Lockdown, Replays, BGM Packs, and stock `EDIT00000000`) |
+| `spfl27_tools.h` | Sider Mod Manager, Auto-Mount `livecpk`/Lua, Auto Stadium Mapper, PC DLL Quarantine, Save Backup/Restore, Patch Installer, and USB-to-SSD copier |
 | `spfl_voice_ps5.h` / `spfl_voice_shm.h` | Native PS5 Voice Chat engine with DualSense/Headset mic support and automatic Friendly Room detection |
 | `spfl_ime_ps5.h` | Native PS5 On-Screen Keyboard (`libSceImeDialog`) |
 | `sider_loader/` | Built-in Sider loader, DualSense overlay controls, and FPS / Ping / Voice HUD |

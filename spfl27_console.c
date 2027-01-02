@@ -2791,7 +2791,7 @@ static void render_settings(SpflCanvas *c, const SpflFont *font, int tab, int ro
                   "SP FOOTBALL LIFE 27  •  PS5 EDITION  v1.0.0", 1);
 #else
         draw_text(c, font, 30.0f, 960, (int)(py + 58.0f), rgba(255, 255, 255, 255),
-                  "SP FOOTBALL LIFE 2027 & PES 2021  •  PS5 PORT  v1.3.4", 1);
+                  "SP FOOTBALL LIFE 2027 & PES 2021  •  PS5 PORT  v1.3.5", 1);
 #endif
         draw_text(c, font, 22.0f, 960, (int)(py + 94.0f), th.val_sel_col,
                   "By Youss17   •   GitHub: @youss17x   •   X / Twitter: @Youss17x", 1);
