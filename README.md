@@ -22,7 +22,7 @@ Powered by [prospero-win](https://github.com/mpereiraesaa/prospero-win), with al
 
 ## What's New in v1.3.6
 
-- **World-First Native PS5 Support for Optimized Realism 3.5.4 (Graphics + Live 3D Menus!):**
+- **World-First Native PS5 Support for Optimized Realism 3.5.4 (by Bruhdreed2123 — Graphics + Live 3D Menus!):**
   - Built-in **In-Process Stage Runner (`version_sider.dll` / `or_stage_runner.h`)** runs `OptimizedRealismStage.exe` natively inside the game process on PS5 — unlocking the full graphics overhaul, live 3D menus, and warm-up scenes at 60 FPS.
   - **Native PS5 DualSense Controls for Optimized Realism:** **`R1 + L3`** Open / Save & Close (blocks game input while open), **`D-Pad / L-Stick`** Navigate & Adjust, **`□`** Reset, **`○`** Save & Close — with 100% PS5-native menu labels (`PS5Mode: Ultra / Medium / Fast / PS5 Lite`).
   - **1-Click NextPort Store Auto-Config:** Installing **Optimized Realism 3.5.4** from NextPort Store (`FL 27 → Add-ons → Mods`) automatically enables `luajit.ext.enabled = 1` and `OptimizedRealism.lua` in `sider.ini`.
