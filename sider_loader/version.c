@@ -6,20 +6,20 @@
  *    has already initialized and hooked), then loads SiderAddons\sider.dll.
  * 2. Lets players control the Sider overlay directly from DualSense without
  *    a USB keyboard:
- *      - L3 + R3          : Toggle Sider overlay (Space)
+ *      - L3 + R3          : Toggle Sider overlay Open/Close (Space)
  *      - While open:
  *          R1 / L1        : Next / Previous module (1 / ~)
- *          D-Pad R / L    : PageDown / PageUp (browse stadiums, kits, etc.)
- *          D-Pad Up / Dn  : Up / Down
+ *          D-Pad / L-Stick: PageDown / PageUp (browse stadiums, kits, etc.)
+ *          D-Pad Up / Dn  : Up / Delete (clear info)
  *          R2 / L2        : + / - (Camera Zoom/Height/Angle, hold to repeat)
- *          Triangle (Y)   : 9 (Camera prev property / Stadium Manual-Auto)
- *          Circle (B)     : 0 (Camera next property / Reload maps)
- *          Square (X)     : 8 (Camera restore default / Use favorite)
- *          Cross (A)      : 7 (Set favorite / Away kit)
+ *          Cross (A)      : 9 (Switch Auto/Manual / Camera prev property)
+ *          Square (X)     : 8 (Use favorite / Camera restore default)
+ *          Triangle (Y)   : 7 (Set favorite / Away kit)
+ *          Circle (B)     : 0 (Reload maps / Camera next property)
  *          Right Stick    : Up=3 (Time), Right=4 (Weather), Down=5 (Effects), Left=6 (Home kit / Season)
  *          L3 (tap)       : 2 (Kit Editor toggle)
  *          R3 (tap)       : F3 (Search stadiums/balls; use Touchpad for PS5 keyboard)
- *          OPTIONS (Start): Enter (Confirm search)
+ *          OPTIONS (Start): Enter (Confirm search only)
  */
 #define WIN32_LEAN_AND_MEAN
 #include <winsock2.h>
@@ -284,10 +284,25 @@ static void pesbul_install_dns_hooks(int is_pes21)
 typedef HRESULT (WINAPI *PFN_DWriteCreateFactory)(DWRITE_FACTORY_TYPE, REFIID, IUnknown **);
 typedef HRESULT (STDMETHODCALLTYPE *PFN_CreateTextLayout)(
     IDWriteFactory *, const WCHAR *, UINT32, IDWriteTextFormat *, FLOAT, FLOAT, IDWriteTextLayout **);
+typedef HRESULT (STDMETHODCALLTYPE *PFN_LayoutSetFontSize)(
+    IDWriteTextLayout *, FLOAT, DWRITE_TEXT_RANGE);
 
 static PFN_DWriteCreateFactory g_real_DWriteCreateFactory = NULL;
 static PFN_CreateTextLayout    g_real_CreateTextLayout    = NULL;
+static PFN_LayoutSetFontSize   g_real_LayoutSetFontSize   = NULL;
 static volatile LONG           g_in_search_ui             = 0;
+
+static HRESULT STDMETHODCALLTYPE hook_LayoutSetFontSize(
+    IDWriteTextLayout *This, FLOAT fontSize, DWRITE_TEXT_RANGE textRange)
+{
+    /* Sider shrinks the body text (after header line 1) using the original pre-translation
+     * string length. Because DualSense button tags + PS5 legend lengthen the string, extend
+     * Sider's body range to cover the entire layout so every line shares one uniform size! */
+    if (textRange.startPosition > 0 && textRange.length > 16) {
+        textRange.length = 16384;
+    }
+    return g_real_LayoutSetFontSize ? g_real_LayoutSetFontSize(This, fontSize, textRange) : E_FAIL;
+}
 
 static int wcs_match_ci(const WCHAR *s, UINT32 rem, const WCHAR *tok, UINT32 tok_len)
 {
@@ -301,29 +316,92 @@ static int wcs_match_ci(const WCHAR *s, UINT32 rem, const WCHAR *tok, UINT32 tok
     return 1;
 }
 
+/* ---- Minimal IFW1ColorRGBA COM singleton for Sider's FW1FontWrapper ----
+ * Sider renders IDWriteTextLayout through FW1FontWrapper, which queries
+ * clientDrawingEffect for IID_IFW1ColorRGBA ({A0EA03A0-441D-49BE-9D2C-4AE27BB7A327})
+ * and calls GetColor32() (vtable slot 8) to color individual button ranges! */
+static const GUID kIID_IFW1ColorRGBA = {
+    0xA0EA03A0, 0x441D, 0x49BE, { 0x9D, 0x2C, 0x4A, 0xE2, 0x7B, 0xB7, 0xA3, 0x27 }
+};
+static const GUID kIID_IFW1Object = {
+    0x8D3C3FB1, 0xF2CC, 0x4331, { 0xA6, 0x23, 0x03, 0x1F, 0x74, 0xC0, 0x66, 0x17 }
+};
+
+typedef struct PSFW1Color PSFW1Color;
+typedef struct {
+    HRESULT (STDMETHODCALLTYPE *QueryInterface)(PSFW1Color *, REFIID, void **);
+    ULONG   (STDMETHODCALLTYPE *AddRef)(PSFW1Color *);
+    ULONG   (STDMETHODCALLTYPE *Release)(PSFW1Color *);
+    HRESULT (STDMETHODCALLTYPE *GetFactory)(PSFW1Color *, void **);
+    void    (STDMETHODCALLTYPE *SetColor1)(PSFW1Color *, UINT32);
+    void    (STDMETHODCALLTYPE *SetColor2)(PSFW1Color *, FLOAT, FLOAT, FLOAT, FLOAT);
+    void    (STDMETHODCALLTYPE *SetColor3)(PSFW1Color *, const FLOAT *);
+    void    (STDMETHODCALLTYPE *SetColor4)(PSFW1Color *, const BYTE *);
+    UINT32  (STDMETHODCALLTYPE *GetColor32)(PSFW1Color *);
+} PSFW1ColorVtbl;
+
+struct PSFW1Color {
+    const PSFW1ColorVtbl *lpVtbl;
+    UINT32 abgr;
+};
+
+static HRESULT STDMETHODCALLTYPE ps_color_qi(PSFW1Color *This, REFIID riid, void **ppv)
+{
+    if (!ppv) return E_POINTER;
+    if (IsEqualIID(riid, &IID_IUnknown) ||
+        IsEqualIID(riid, &kIID_IFW1Object) ||
+        IsEqualIID(riid, &kIID_IFW1ColorRGBA)) {
+        *ppv = This;
+        return S_OK;
+    }
+    *ppv = NULL;
+    return E_NOINTERFACE;
+}
+static ULONG   STDMETHODCALLTYPE ps_color_addref(PSFW1Color *This)  { (void)This; return 1; }
+static ULONG   STDMETHODCALLTYPE ps_color_release(PSFW1Color *This) { (void)This; return 1; }
+static HRESULT STDMETHODCALLTYPE ps_color_getfac(PSFW1Color *This, void **pp) { (void)This; if (pp) *pp = NULL; return E_NOTIMPL; }
+static void    STDMETHODCALLTYPE ps_color_sc1(PSFW1Color *This, UINT32 c) { (void)This; (void)c; }
+static void    STDMETHODCALLTYPE ps_color_sc2(PSFW1Color *This, FLOAT r, FLOAT g, FLOAT b, FLOAT a) { (void)This; (void)r; (void)g; (void)b; (void)a; }
+static void    STDMETHODCALLTYPE ps_color_sc3(PSFW1Color *This, const FLOAT *p) { (void)This; (void)p; }
+static void    STDMETHODCALLTYPE ps_color_sc4(PSFW1Color *This, const BYTE *p) { (void)This; (void)p; }
+static UINT32  STDMETHODCALLTYPE ps_color_get32(PSFW1Color *This) { return This->abgr; }
+
+static const PSFW1ColorVtbl g_ps_color_vtbl = {
+    ps_color_qi, ps_color_addref, ps_color_release, ps_color_getfac,
+    ps_color_sc1, ps_color_sc2, ps_color_sc3, ps_color_sc4, ps_color_get32
+};
+
+/* Official PlayStation button colors in FW1 0xAaBbGgRr format */
+static PSFW1Color g_col_ps_cross    = { &g_ps_color_vtbl, 0xFFFFA35B }; /* #5BA3FF PS Blue  */
+static PSFW1Color g_col_ps_circle   = { &g_ps_color_vtbl, 0xFF6B6BFF }; /* #FF6B6B PS Red   */
+static PSFW1Color g_col_ps_square   = { &g_ps_color_vtbl, 0xFFB18FF4 }; /* #F48FB1 PS Pink  */
+static PSFW1Color g_col_ps_triangle = { &g_ps_color_vtbl, 0xFFA1E052 }; /* #52E0A1 PS Green */
+static PSFW1Color g_col_ps_gold     = { &g_ps_color_vtbl, 0xFF66D1FF }; /* #FFD166 Gold     */
+static PSFW1Color g_col_ps_cyan     = { &g_ps_color_vtbl, 0xFFFFD14F }; /* #4FD1FF Cyan     */
+
 static UINT32 translate_sider_prompts(const WCHAR *src, UINT32 src_len, WCHAR *dst, UINT32 dst_cap)
 {
     static const struct { const WCHAR *from; UINT32 flen; const WCHAR *to; UINT32 tlen; } map[] = {
-        { L"[PageUp]",   8, L"[D\x25C4]",  4 },  /* [D◄] */
-        { L"[PageDn]",   8, L"[D\x25BA]",  4 },  /* [D►] */
-        { L"[PageDown]",10, L"[D\x25BA]",  4 },  /* [D►] */
-        { L"[Space]",    7, L"[L3+R3]",    7 },
-        { L"[Enter]",    7, L"[OPT]",      5 },
-        { L"[DEL]",      5, L"[D\x25BC]",  4 },  /* [D▼] */
-        { L"[F3]",       4, L"[R3]",       4 },
-        { L"[0]",        3, L"[\x25CF]",   3 },  /* [●] Circle */
-        { L"[9]",        3, L"[\x25B2]",   3 },  /* [▲] Triangle */
-        { L"[8]",        3, L"[\x25A0]",   3 },  /* [■] Square */
-        { L"[7]",        3, L"[\x00D7]",   3 },  /* [×] Cross */
-        { L"[6]",        3, L"[R\x25C4]",  4 },  /* [R◄] */
-        { L"[5]",        3, L"[R\x25BC]",  4 },  /* [R▼] */
-        { L"[4]",        3, L"[R\x25BA]",  4 },  /* [R►] */
-        { L"[3]",        3, L"[R\x25B2]",  4 },  /* [R▲] */
-        { L"[2]",        3, L"[L3]",       4 },
-        { L"[1]",        3, L"[R1]",       4 },
-        { L"[~]",        3, L"[L1]",       4 },
-        { L"[-]",        3, L"[L2]",       4 },
-        { L"[+]",        3, L"[R2]",       4 },
+        { L"[PageUp]",   8, L"[ D-Pad \x25C4 ]",   11 },  /* [ D-Pad ◄ ] */
+        { L"[PageDn]",   8, L"[ D-Pad \x25BA ]",   11 },  /* [ D-Pad ► ] */
+        { L"[PageDown]",10, L"[ D-Pad \x25BA ]",   11 },  /* [ D-Pad ► ] */
+        { L"[Space]",    7, L"[ L3+R3 ]",           9 },
+        { L"[Enter]",    7, L"[ OPT ]",             7 },
+        { L"[DEL]",      5, L"[ D-Pad \x25BC ]",   11 },  /* [ D-Pad ▼ ] */
+        { L"[F3]",       4, L"[ R3 ]",              6 },
+        { L"[0]",        3, L"[ \x25CB ]",          5 },  /* [ ○ ] Circle */
+        { L"[9]",        3, L"[ \x00D7 ]",          5 },  /* [ × ] Cross */
+        { L"[8]",        3, L"[ \x25A1 ]",          5 },  /* [ □ ] Square */
+        { L"[7]",        3, L"[ \x25B2 ]",          5 },  /* [ ▲ ] Triangle (Liberation Sans safe) */
+        { L"[6]",        3, L"[ R-Stick \x25C4 ]", 13 },  /* [ R-Stick ◄ ] */
+        { L"[5]",        3, L"[ R-Stick \x25BC ]", 13 },  /* [ R-Stick ▼ ] */
+        { L"[4]",        3, L"[ R-Stick \x25BA ]", 13 },  /* [ R-Stick ► ] */
+        { L"[3]",        3, L"[ R-Stick \x25B2 ]", 13 },  /* [ R-Stick ▲ ] */
+        { L"[2]",        3, L"[ L3 ]",              6 },
+        { L"[1]",        3, L"[ R1 ]",              6 },
+        { L"[~]",        3, L"[ L1 ]",              6 },
+        { L"[-]",        3, L"[ L2 ]",              6 },
+        { L"[+]",        3, L"[ R2 ]",              6 },
     };
     UINT32 i = 0, o = 0;
     while (i < src_len && o + 1 < dst_cap) {
@@ -331,6 +409,12 @@ static UINT32 translate_sider_prompts(const WCHAR *src, UINT32 src_len, WCHAR *d
             int matched = 0;
             for (UINT32 k = 0; k < (UINT32)(sizeof(map) / sizeof(map[0])); k++) {
                 if (wcs_match_ci(src + i, src_len - i, map[k].from, map[k].flen)) {
+                    /* Clean separator between adjacent button tags ([PageUp][PageDn] or [PageUp]/[PageDn]) */
+                    if (o >= 2 && dst[o - 1] == L'/' && dst[o - 2] == L']' && o + 2 < dst_cap) {
+                        dst[o - 1] = L' '; dst[o++] = L'/'; dst[o++] = L' ';
+                    } else if (o > 0 && dst[o - 1] == L']' && o + 3 < dst_cap) {
+                        dst[o++] = L' '; dst[o++] = L'/'; dst[o++] = L' ';
+                    }
                     if (o + map[k].tlen < dst_cap) {
                         wmemcpy(dst + o, map[k].to, map[k].tlen);
                         o += map[k].tlen;
@@ -346,6 +430,37 @@ static UINT32 translate_sider_prompts(const WCHAR *src, UINT32 src_len, WCHAR *d
     }
     dst[o] = 0;
     return o;
+}
+
+static void style_sider_layout(IDWriteTextLayout *layout, const WCHAR *text, UINT32 len)
+{
+    if (!layout || !text || !len) return;
+    for (UINT32 i = 0; i < len; i++) {
+        if (text[i] == L'[') {
+            UINT32 end = i + 1;
+            while (end < len && end - i < 24 && text[end] != L']' && text[end] != L'\n') end++;
+            if (end < len && text[end] == L']') {
+                UINT32 tlen = end - i + 1;
+                DWRITE_TEXT_RANGE rng = { i, tlen };
+                PSFW1Color *col = &g_col_ps_gold;
+                if (tlen == 5 && text[i + 2] == L'\x00D7')      col = &g_col_ps_cross;
+                else if (tlen == 5 && text[i + 2] == L'\x25CB') col = &g_col_ps_circle;
+                else if (tlen == 5 && text[i + 2] == L'\x25A1') col = &g_col_ps_square;
+                else if (tlen == 5 && text[i + 2] == L'\x25B2') col = &g_col_ps_triangle;
+                else if (wcs_match_ci(text + i, tlen, L"[ L3+R3 ]", 9)) col = &g_col_ps_cyan;
+                layout->lpVtbl->SetFontWeight(layout, DWRITE_FONT_WEIGHT_BOLD, rng);
+                layout->lpVtbl->SetDrawingEffect(layout, (IUnknown *)col, rng);
+                i = end;
+                continue;
+            }
+        }
+        if (text[i] == L'P' && wcs_match_ci(text + i, len - i, L"PS5:", 4)) {
+            DWRITE_TEXT_RANGE rng = { i, 4 };
+            layout->lpVtbl->SetFontWeight(layout, DWRITE_FONT_WEIGHT_BOLD, rng);
+            layout->lpVtbl->SetDrawingEffect(layout, (IUnknown *)&g_col_ps_cyan, rng);
+            i += 3;
+        }
+    }
 }
 
 static HRESULT STDMETHODCALLTYPE hook_CreateTextLayout(
@@ -368,11 +483,11 @@ static HRESULT STDMETHODCALLTYPE hook_CreateTextLayout(
         }
         if (has_bracket || wcs_match_ci(string, len, L"sider ", 6)) {
             WCHAR buf[8192];
-            UINT32 new_len = has_bracket ? translate_sider_prompts(string, len, buf, 7900)
-                                         : (len < 7900 ? (wmemcpy(buf, string, len), len) : 7900);
+            UINT32 new_len = has_bracket ? translate_sider_prompts(string, len, buf, 7800)
+                                         : (len < 7800 ? (wmemcpy(buf, string, len), len) : 7800);
             if (wcs_match_ci(string, len, L"sider ", 6)) {
                 static const WCHAR legend[] =
-                    L"\nPS5: [L1/R1] Module  \x2022  [D\x25C4/\x25BA / L-Stick] Prev/Next  \x2022  [L2/R2] -/+  \x2022  [L3+R3] Close";
+                    L"\nPS5: [ L1 / R1 ] Module  \x2022  [ D-Pad \x25C4/\x25BA ] Browse  \x2022  [ L2 / R2 ] -/+  \x2022  [ L3+R3 ] Close";
                 UINT32 llen = (UINT32)(sizeof(legend) / sizeof(legend[0]) - 1);
                 if (new_len + llen < 8190) {
                     wmemcpy(buf + new_len, legend, llen);
@@ -380,7 +495,21 @@ static HRESULT STDMETHODCALLTYPE hook_CreateTextLayout(
                 }
             }
             buf[new_len] = 0;
-            return g_real_CreateTextLayout(This, buf, new_len, format, max_w, max_h, layout);
+            HRESULT hr = g_real_CreateTextLayout(This, buf, new_len, format, max_w, max_h, layout);
+            if (SUCCEEDED(hr) && layout && *layout) {
+                if (!g_real_LayoutSetFontSize && (*layout)->lpVtbl && (*layout)->lpVtbl->SetFontSize &&
+                    (*layout)->lpVtbl->SetFontSize != hook_LayoutSetFontSize) {
+                    DWORD oldp = 0;
+                    void **slot = (void **)&(*layout)->lpVtbl->SetFontSize;
+                    if (VirtualProtect(slot, sizeof(void *), PAGE_READWRITE, &oldp)) {
+                        g_real_LayoutSetFontSize = (*layout)->lpVtbl->SetFontSize;
+                        *slot = (void *)hook_LayoutSetFontSize;
+                        VirtualProtect(slot, sizeof(void *), oldp, &oldp);
+                    }
+                }
+                style_sider_layout(*layout, buf, new_len);
+            }
+            return hr;
         }
     }
     return g_real_CreateTextLayout(This, string, len, format, max_w, max_h, layout);
@@ -675,10 +804,10 @@ static DWORD WINAPI sider_loader_thread(LPVOID unused)
                 } else {
                     if (edge & BTN_RB)         send_vkey('1');
                     if (edge & BTN_LB)         send_vkey(VK_OEM_3);
-                    if (edge & BTN_Y)          send_vkey('9');
-                    if (edge & BTN_X)          send_vkey('8');
-                    if (edge & BTN_B)          send_vkey('0');
-                    if (edge & BTN_A)          send_vkey('7');
+                    if (edge & BTN_A)          send_vkey('9'); /* Cross    -> 9 (Auto/Manual / Prev Camera) */
+                    if (edge & BTN_X)          send_vkey('8'); /* Square   -> 8 (Favorite / Reset Camera)   */
+                    if (edge & BTN_Y)          send_vkey('7'); /* Triangle -> 7 (Save Favorite / Away Kit)  */
+                    if (edge & BTN_B)          send_vkey('0'); /* Circle   -> 0 (Reload / Next Camera)      */
                     if (edge & BTN_DPAD_UP)    send_vkey(VK_UP);
                     if (edge & BTN_DPAD_DOWN)  send_vkey(VK_DELETE);
 

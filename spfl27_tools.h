@@ -20,6 +20,7 @@
 
 static int spfl_auto_map_stadiums(const char *game_dir);
 static int spfl_auto_mount_livecpk(const char *game_dir);
+static const char *spfl_find_ci(const char *hay, const char *needle);
 
 typedef void (*SpflProgressFn)(const char *title, const char *detail, float frac, void *ctx);
 
@@ -675,6 +676,22 @@ static void sider_sync_online_mode(const char *game_dir, int online_mode, int is
     if (online_mode == 0) {
         (void)spfl_auto_map_stadiums(game_dir);
         (void)spfl_auto_mount_livecpk(game_dir);
+    } else {
+        /* Still disable Sider's LT/RT module-switch hijack in Online modes so L2/R2 work cleanly */
+        size_t sz2 = 0;
+        char *b2 = (char *)read_whole_file(path, 1024 * 1024, &sz2);
+        if (b2 && !spfl_find_ci(b2, "gamepad.overlay.next-module")) {
+            const char *gp_fix = "\r\ngamepad.overlay.next-module = \"\"\r\ngamepad.overlay.prev-module = \"\"\r\n";
+            size_t gl = strlen(gp_fix);
+            char *o2 = (char *)malloc(sz2 + gl + 4);
+            if (o2) {
+                memcpy(o2, b2, sz2);
+                memcpy(o2 + sz2, gp_fix, gl);
+                (void)write_whole_file(path, o2, sz2 + gl);
+                free(o2);
+            }
+        }
+        free(b2);
     }
 }
 
@@ -707,25 +724,25 @@ static int spfl_auto_mount_livecpk(const char *game_dir)
 
     char ldir[1088];
     snprintf(ldir, sizeof(ldir), "%s/livecpk", sdir);
-    DIR *d = opendir(ldir);
-    if (!d) return 0;
-
     char mods[32][128];
     int nmods = 0;
-    struct dirent *ent;
-    while ((ent = readdir(d)) != NULL && nmods < 32) {
-        const char *n = ent->d_name;
-        if (n[0] == '.') continue;
-        if (spfl_ci_eq(n, "root") || spfl_ci_eq(n, "nobk_fl27") ||
-            spfl_ci_eq(n, "FL27_ONLINE_TEAMPLAY1")) continue;
-        char full[1280];
-        snprintf(full, sizeof(full), "%s/%s", ldir, n);
-        struct stat st;
-        if (stat(full, &st) == 0 && S_ISDIR(st.st_mode)) {
-            snprintf(mods[nmods++], 128, "%s", n);
+    DIR *d = opendir(ldir);
+    if (d) {
+        struct dirent *ent;
+        while ((ent = readdir(d)) != NULL && nmods < 32) {
+            const char *n = ent->d_name;
+            if (n[0] == '.') continue;
+            if (spfl_ci_eq(n, "root") || spfl_ci_eq(n, "nobk_fl27") ||
+                spfl_ci_eq(n, "FL27_ONLINE_TEAMPLAY1")) continue;
+            char full[1280];
+            snprintf(full, sizeof(full), "%s/%s", ldir, n);
+            struct stat st;
+            if (stat(full, &st) == 0 && S_ISDIR(st.st_mode)) {
+                snprintf(mods[nmods++], 128, "%s", n);
+            }
         }
+        closedir(d);
     }
-    closedir(d);
 
     size_t sz = 0;
     char *buf = (char *)read_whole_file(ini, 1024 * 1024, &sz);
@@ -2395,11 +2412,55 @@ static const char *const g_cam_preset_labels[] = {
 
 static void spfl_apply_camera_preset(const char *game_dir, int preset)
 {
-    if (!game_dir || !game_dir[0] || preset <= 0 || preset >= SPFL_CAM_PRESET_COUNT) return;
-    char mod_dir[1024], ini_path[1024];
-    snprintf(mod_dir, sizeof(mod_dir), "%s/SiderAddons/modules", game_dir);
-    if (!spfl_is_dir(mod_dir)) snprintf(mod_dir, sizeof(mod_dir), "%s/modules", game_dir);
-    if (!spfl_is_dir(mod_dir)) return;
+    if (!game_dir || !game_dir[0] || preset < 0 || preset >= SPFL_CAM_PRESET_COUNT) return;
+    char sider_dir[1024], mod_dir[1088], ini_path[1120];
+    snprintf(sider_dir, sizeof(sider_dir), "%s/SiderAddons", game_dir);
+    if (!spfl_is_dir(sider_dir)) snprintf(sider_dir, sizeof(sider_dir), "%s", game_dir);
+    snprintf(mod_dir, sizeof(mod_dir), "%s/modules", sider_dir);
+
+    /* Apply directly to SmokePatch FL 27's built-in SiderAddons/camera.ini (used by camera.lua) */
+    {
+        const char *cam_ini_txt = NULL;
+        if (preset == 0) {
+            cam_ini_txt =
+                "# Camera settings. Written by SP FL 27 PS5 (Default)\r\n\r\n"
+                "dynwide_camera_angle = 0.20\r\n"
+                "fanview_camera_zoom = 25.60\r\n"
+                "fanview_camera_height = 0.43\r\n"
+                "fanview_camera_angle = 1.00\r\n"
+                "replays = on\r\n";
+        } else if (preset == 1) {
+            cam_ini_txt =
+                "# Camera settings. Written by SP FL 27 PS5 (Broadcast TV)\r\n\r\n"
+                "dynwide_camera_angle = 8.00\r\n"
+                "fanview_camera_zoom = 22.00\r\n"
+                "fanview_camera_height = 0.32\r\n"
+                "fanview_camera_angle = 9.00\r\n"
+                "replays = on\r\n";
+        } else if (preset == 2) {
+            cam_ini_txt =
+                "# Camera settings. Written by SP FL 27 PS5 (Next-Gen Stadium)\r\n\r\n"
+                "dynwide_camera_angle = 4.50\r\n"
+                "fanview_camera_zoom = 27.50\r\n"
+                "fanview_camera_height = 0.58\r\n"
+                "fanview_camera_angle = 5.00\r\n"
+                "replays = on\r\n";
+        } else if (preset == 3) {
+            cam_ini_txt =
+                "# Camera settings. Written by SP FL 27 PS5 (Classic Wide)\r\n\r\n"
+                "dynwide_camera_angle = 0.00\r\n"
+                "fanview_camera_zoom = 30.00\r\n"
+                "fanview_camera_height = 0.65\r\n"
+                "fanview_camera_angle = 0.50\r\n"
+                "replays = on\r\n";
+        }
+        if (cam_ini_txt && spfl_is_dir(sider_dir)) {
+            snprintf(ini_path, sizeof(ini_path), "%s/camera.ini", sider_dir);
+            (void)write_whole_file(ini_path, cam_ini_txt, strlen(cam_ini_txt));
+        }
+    }
+
+    if (preset <= 0 || !spfl_is_dir(mod_dir)) return;
 
     if (preset == 1) {
         /* Broadcast TV (realistic TV broadcast angle) */

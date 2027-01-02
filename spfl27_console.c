@@ -2442,11 +2442,11 @@ static void render_home(SpflCanvas *c, const SpflFont *font, int selected, const
     }
 }
 
-static int tab_row_count(int tab)
+static int tab_row_count(int tab, int is_pes21, const SpflSiderState *sider)
 {
     if (tab == TAB_DISPLAY)      return GFX_ROW_COUNT;
-    if (tab == TAB_ONLINE_SIDER) return ONL_ROW_COUNT;
-    if (tab == TAB_MODS)         return MOD_ROW_COUNT;
+    if (tab == TAB_ONLINE_SIDER) return (is_pes21 && (!sider || !sider->loaded)) ? (ONL_ROW_SIDER + 1) : ONL_ROW_COUNT;
+    if (tab == TAB_MODS)         return is_pes21 ? (MOD_ROW_COUNT - 1) : MOD_ROW_COUNT;
     if (tab == TAB_SYSTEM)       return SYS_ROW_COUNT;
     return 2; /* TAB_ABOUT: 0 = GitHub Issues QR, 1 = Ko-fi Support QR */
 }
@@ -2716,8 +2716,11 @@ static void render_settings(SpflCanvas *c, const SpflFont *font, int tab, int ro
                                                         ? cfg->cam_preset : 0];
         vals[ONL_ROW_WEATHER]     = sider->loaded ? (sider->weather_nets ? L->on_lbl : L->off_lbl) : "No sider.ini";
 
-        float ry = py + 12.0f, rh = 41.5f, gap = 4.0f;
-        for (int i = 0; i < ONL_ROW_COUNT; i++) {
+        int onl_rows = (is_pes21 && !sider->loaded) ? (ONL_ROW_SIDER + 1) : ONL_ROW_COUNT;
+        float ry = (onl_rows < ONL_ROW_COUNT) ? (py + 28.0f) : (py + 12.0f);
+        float rh = (onl_rows < ONL_ROW_COUNT) ? 54.0f : 41.5f;
+        float gap = (onl_rows < ONL_ROW_COUNT) ? 10.0f : 4.0f;
+        for (int i = 0; i < onl_rows; i++) {
             float y = ry + (float)i * (rh + gap);
             draw_setting_row(c, font, &th, px + 28.0f, y, pw - 56.0f, rh, i == row, names[i], vals[i], 0);
         }
@@ -2763,7 +2766,8 @@ static void render_settings(SpflCanvas *c, const SpflFont *font, int tab, int ro
         }
 
         draw_section_header(c, font, &th, px + 28.0f, py + 242.0f, pw - 56.0f, L->sec_mod_tools);
-        for (int i = 2; i < MOD_ROW_COUNT; i++) {
+        int mod_rows = is_pes21 ? (MOD_ROW_COUNT - 1) : MOD_ROW_COUNT;
+        for (int i = 2; i < mod_rows; i++) {
             float y = py + 252.0f + (float)(i - 2) * (rh + gap);
             const char *lbl = (i == MOD_ROW_MOD_MANAGER || (!is_pes21 && i == MOD_ROW_GAMEPLAY)) ? L->btn_open : L->btn_run;
             char btn[48];
@@ -3662,7 +3666,8 @@ void spfl27_console_run(const char *root, const char *app, void (*play_fn)(const
         char *cur_game_dir = game_dirs[active_game];
 
         if (in_settings) {
-            int rcount = tab_row_count(set_tab);
+            int rcount = tab_row_count(set_tab, active_game == GAME_PES21, &sider);
+            if (set_row >= rcount) set_row = 0;
             if (pressed & PAD_L1) {
                 set_tab = (set_tab + TAB_COUNT - 1) % TAB_COUNT;
                 set_row = 0;
@@ -3768,22 +3773,28 @@ void spfl27_console_run(const char *root, const char *app, void (*play_fn)(const
                 dirty = 1;
             } else if ((set_tab == TAB_DISPLAY || set_tab == TAB_ONLINE_SIDER) && (pressed & (PAD_RIGHT | accept))) {
                 adjust_setting(cur_cfg, &sider, set_tab, set_row, +1, app, cur_game_dir);
-                if (set_tab == TAB_DISPLAY && set_row == GFX_ROW_BGM)
+                if (set_tab == TAB_DISPLAY && set_row == GFX_ROW_BGM) {
                     cfgs[1 - active_game].bgm_mode = cur_cfg->bgm_mode;
+                    save_config_files(root, app, &cfgs[1 - active_game]);
+                }
                 if (set_tab == TAB_DISPLAY && set_row == GFX_ROW_LANG) {
                     cfgs[1 - active_game].language = cur_cfg->language;
                     g_ui_lang = cur_cfg->language;
+                    save_config_files(root, app, &cfgs[1 - active_game]);
                 }
                 save_config_files(root, app, cur_cfg);
                 spfl_ds_sfx_play(SPFL_SFX_MOVE);
                 dirty = 1;
             } else if ((set_tab == TAB_DISPLAY || set_tab == TAB_ONLINE_SIDER) && (pressed & PAD_LEFT)) {
                 adjust_setting(cur_cfg, &sider, set_tab, set_row, -1, app, cur_game_dir);
-                if (set_tab == TAB_DISPLAY && set_row == GFX_ROW_BGM)
+                if (set_tab == TAB_DISPLAY && set_row == GFX_ROW_BGM) {
                     cfgs[1 - active_game].bgm_mode = cur_cfg->bgm_mode;
+                    save_config_files(root, app, &cfgs[1 - active_game]);
+                }
                 if (set_tab == TAB_DISPLAY && set_row == GFX_ROW_LANG) {
                     cfgs[1 - active_game].language = cur_cfg->language;
                     g_ui_lang = cur_cfg->language;
+                    save_config_files(root, app, &cfgs[1 - active_game]);
                 }
                 save_config_files(root, app, cur_cfg);
                 spfl_ds_sfx_play(SPFL_SFX_MOVE);
@@ -3805,6 +3816,8 @@ void spfl27_console_run(const char *root, const char *app, void (*play_fn)(const
                     : ((active_game + GAME_COUNT - 1) % GAME_COUNT);
                 cur_cfg = &cfgs[active_game];
                 cur_game_dir = game_dirs[active_game];
+                g_ui_lang = cur_cfg->language;
+                spfl_ds_set_night_mode(cur_cfg->ds_night_mode);
                 spfl_bridge_set_context(root, cur_game_dir, active_game == GAME_PES21);
                 sider_state_load(cur_game_dir, &sider);
                 save_active_game(root, active_game);
