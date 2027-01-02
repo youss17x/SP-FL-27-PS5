@@ -2395,9 +2395,7 @@ static void render_home(SpflCanvas *c, const SpflFont *font, int selected, const
             draw_text(c, font, 24.0f, 960, 976,
                       is_pes21 ? rgba(255, 225, 150, 255) : rgba(175, 245, 210, 255), status_msg, 1);
         } else {
-            draw_text(c, font, 23.0f, 960, 976, rgba(255, 200, 95, 255),
-                      is_pes21 ? "PES 2021 not found - connect USB with \"eFootball PES 2021\" & press Triangle"
-                               : "FL 27 not found - connect USB with \"SP Football Life 2027\" & press Triangle", 1);
+            draw_text(c, font, 23.0f, 960, 976, rgba(255, 200, 95, 255), L->home_not_found_usb, 1);
         }
     }
 
@@ -2659,12 +2657,12 @@ static void render_settings(SpflCanvas *c, const SpflFont *font, int tab, int ro
         vals[GFX_ROW_SHADER_CACHE] = cfg->shader_cache == 2 ? L->off_lbl
                                    : (cfg->shader_cache == 1 ? L->val_auto_clear : L->val_on_default);
         vals[GFX_ROW_BGM]          = cfg->bgm_mode ? L->off_lbl : L->on_lbl;
-        vals[GFX_ROW_TRIGGERS]     = cfg->ds_triggers == 2 ? "Strong (Pro)"
-                                   : (cfg->ds_triggers == 1 ? "Light (Sprint)" : L->off_lbl);
+        vals[GFX_ROW_TRIGGERS]     = cfg->ds_triggers == 2 ? L->val_strong
+                                   : (cfg->ds_triggers == 1 ? L->val_light : L->off_lbl);
         vals[GFX_ROW_MATCH_FX]     = cfg->ds_match_fx == 2 ? L->off_lbl
                                    : (cfg->ds_match_fx == 1 ? L->val_light_bar : L->val_full_fx);
-        vals[GFX_ROW_NIGHT_MODE]   = cfg->ds_night_mode ? "ON (Dim + Quiet)" : L->off_lbl;
-        vals[GFX_ROW_QUICK_LAUNCH] = cfg->quick_launch ? "ON (Hold L1)" : L->off_lbl;
+        vals[GFX_ROW_NIGHT_MODE]   = cfg->ds_night_mode ? L->val_dim_quiet : L->off_lbl;
+        vals[GFX_ROW_QUICK_LAUNCH] = cfg->quick_launch ? L->val_hold_l1 : L->off_lbl;
 
         float ry = py + 12.0f, rh = 38.0f, gap = 4.0f;
         for (int i = 0; i < GFX_ROW_COUNT; i++) {
@@ -3105,7 +3103,8 @@ static void draw_progress_cb(const char *title, const char *detail, float frac, 
     draw_shadow(&c, bx - 2.0f, by - 2.0f, bw + 4.0f, bh + 4.0f, 26.0f, 24.0f, th.panel_glow);
     draw_round_rect(&c, bx, by, bw, bh, 22.0f, th.panel_bg);
     draw_round_frame(&c, bx, by, bw, bh, 22.0f, 2.2f, th.accent_a, th.accent_b);
-    draw_text(&c, p->font, 36.0f, 960, (int)(by + 74.0f), rgba(255, 255, 255, 255), title ? title : "Working...", 1);
+    draw_text(&c, p->font, 36.0f, 960, (int)(by + 74.0f), rgba(255, 255, 255, 255),
+              title ? title : spfl_lang_get(g_ui_lang, g_ps5_sys_lang)->prog_working, 1);
     draw_text(&c, p->font, 26.0f, 960, (int)(by + 128.0f), th.hint_col, detail ? detail : "", 1);
     float barx = bx + 80.0f, bary = by + 168.0f, barw = bw - 160.0f, barh = 28.0f;
     draw_round_rect(&c, barx, bary, barw, barh, 14.0f, th.pill_bg);
@@ -3183,7 +3182,7 @@ static void run_fl27_switcher(uint32_t *pixels, const SpflFont *font, const char
             vals[4] = cur_sw.classics ? L->val_unlocked : L->val_stock;
             vals[5] = cur_sw.lockdown ? L->on_lbl : L->off_lbl;
             vals[6] = cur_sw.replay ? L->on_lbl : L->off_lbl;
-            vals[7] = cur_sw.bgm_avail ? k_sw_bgm_lbl[cur_sw.bgm % 9] : "Install via Add-ons";
+            vals[7] = cur_sw.bgm_avail ? k_sw_bgm_lbl[cur_sw.bgm % 9] : L->val_install_addons;
             vals[8] = restore_edit ? L->sw_restore_v120 : L->sw_keep_cur;
 
             float ry = py + 88.0f, rh = 58.0f, gap = 8.0f;
@@ -3253,7 +3252,8 @@ static void run_fl27_switcher(uint32_t *pixels, const SpflFont *font, const char
             dirty = 1;
         } else if (pressed & PAD_SQUARE) {
             SpflProgCtx pctx = { pixels, font, active_game };
-            draw_progress_cb("Applying FL27 Switcher...", "Extracting selected CPK & Lua files...", 0.5f, &pctx);
+            draw_progress_cb(spfl_lang_get(g_ui_lang, g_ps5_sys_lang)->prog_applying_sw,
+                             "CPK / Lua", 0.5f, &pctx);
             if (memcmp(&orig, &cur_sw, sizeof(orig)) != 0)
                 (void)spfl_switcher_apply(game_dir, &orig, &cur_sw, status_line, sizeof(status_line));
             if (restore_edit)
