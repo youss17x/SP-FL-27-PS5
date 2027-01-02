@@ -22,7 +22,21 @@ typedef struct SpflSwitcherCfg {
     int classics;     /* 0=off (stock), 1=on (4B) */
     int lockdown;     /* 0=off, 1=on */
     int replay;       /* 1=on, 0=off */
+    int bgm;          /* 0=default, 1=FL26, 2=FL25, 3=FL24v2, 4=FL24, 5=FL23, 6=Execo, 7=Trapped, 8=Wicked */
+    int bgm_avail;    /* 1 if bgm_packs/ is installed */
 } SpflSwitcherCfg;
+
+static const char *const k_sw_bgm_ini[9]  = {
+    "default", "fl26", "fl25", "fl24v2", "fl24", "fl23", "execo", "trapped", "wicked"
+};
+static const char *const k_sw_bgm_lbl[9]  = {
+    "Default (FL27)", "FL26 BGM", "FL25 BGM", "FL24 v2 (Remixes)",
+    "FL24 BGM", "FL23 BGM", "Execo BGM", "Trapped BGM", "Wicked BGM"
+};
+static const char *const k_sw_bgm_file[9] = {
+    "Default.cpk", "FL26.cpk", "FL25.cpk", "FL24v2.cpk",
+    "FL24.cpk", "FL23.cpk", "Execo.cpk", "Trapped.cpk", "Wicked.cpk"
+};
 
 static const char *const k_sw_gp_labels[7]  = { "GP FL27", "GP FL26", "GP FL25", "GP FL24", "GP FL23", "GP PES21", "GP PES20" };
 static const char *const k_sw_gp_res[7]     = {
@@ -100,6 +114,9 @@ static void spfl_switcher_load(const char *game_dir, SpflSwitcherCfg *s)
     struct stat st;
     if (stat(exep, &st) == 0 && st.st_size > 1000000) s->available = 1;
 
+    snprintf(exep, sizeof(exep), "%s/bgm_packs/FL26.cpk", game_dir);
+    if (stat(exep, &st) == 0 && st.st_size > 1024) s->bgm_avail = 1;
+
     char inip[1024];
     snprintf(inip, sizeof(inip), "%s/switcher.ini", game_dir);
     FILE *fp = fopen(inip, "rb");
@@ -132,6 +149,8 @@ static void spfl_switcher_load(const char *game_dir, SpflSwitcherCfg *s)
             s->lockdown = sw_ci_eq(v, "on") ? 1 : 0;
         } else if (sw_ci_eq(k, "Replay")) {
             s->replay = sw_ci_eq(v, "off") ? 0 : 1;
+        } else if (sw_ci_eq(k, "BGM")) {
+            for (int i = 0; i < 9; i++) if (sw_ci_eq(v, k_sw_bgm_ini[i])) s->bgm = i;
         }
     }
     fclose(fp);
@@ -150,14 +169,16 @@ static void spfl_switcher_save_ini(const char *game_dir, const SpflSwitcherCfg *
             "RenderLighting=%s\r\n"
             "ClassicTeams=%s\r\n"
             "Lockdown=%s\r\n"
-            "Replay=%s\r\n",
+            "Replay=%s\r\n"
+            "BGM=%s\r\n",
             k_sw_gp_labels[s->gameplay % 7],
             k_sw_ctrl_ini[s->controller % 4],
             k_sw_theme_ini[s->theme % 7],
             k_sw_lut_ini[s->lighting % 3],
             s->classics ? "on" : "off",
             s->lockdown ? "on" : "off",
-            s->replay ? "on" : "off");
+            s->replay ? "on" : "off",
+            k_sw_bgm_ini[s->bgm % 9]);
     fclose(fp);
 }
 
@@ -501,6 +522,21 @@ static int spfl_switcher_apply(const char *game_dir, const SpflSwitcherCfg *old_
         const char *rn = new_c->replay ? "FL27Switcher.Resources.SMK_Addreplay_ON.cpk"
                                        : "FL27Switcher.Resources.SMK_Addreplay_OFF.cpk";
         if (sw_extract_res(fp, &idx, rn, dst) == 0) applied++; else errs++;
+    }
+    if (new_c->bgm_avail && (!old_c || old_c->bgm != new_c->bgm)) {
+        char bgm_src[1088];
+        snprintf(bgm_src, sizeof(bgm_src), "%s/bgm_packs/%s", game_dir, k_sw_bgm_file[new_c->bgm % 9]);
+        snprintf(dst, sizeof(dst), "%s/download/SMK_Addmusic.cpk", game_dir);
+        struct stat bst;
+        if (stat(bgm_src, &bst) == 0 && bst.st_size > 0) {
+            uint64_t bdone = 0, blast = 0;
+            if (spfl_copy_file_chunked(bgm_src, dst, &bdone, (uint64_t)bst.st_size, NULL, NULL, NULL, &blast) == 0)
+                applied++;
+            else
+                errs++;
+        } else {
+            errs++;
+        }
     }
 
     fclose(fp);

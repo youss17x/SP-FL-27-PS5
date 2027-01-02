@@ -948,7 +948,7 @@ static void bgm_start(const char *app)
     for (int i = 0; i < BGM_MAX_TRACKS; i++) {
         char p[SPFL_PATH];
         snprintf(p, sizeof(p), "%s/sce_sys/%s", app, names[i]);
-        if (access(p, R_OK) == 0) {
+        if (file_exists(p)) {
             snprintf(g_bgm_tracks[g_bgm_count++], SPFL_PATH, "%s", p);
         }
     }
@@ -1011,6 +1011,10 @@ static void default_config(SpflConfig *cfg)
 
 static int load_active_game(const char *root)
 {
+#ifdef SPFL_STANDALONE_FL27
+    (void)root;
+    return GAME_FL27;
+#else
     char path[SPFL_PATH];
     size_t len = 0;
     snprintf(path, sizeof(path), "%s/active_game.txt", root);
@@ -1028,6 +1032,7 @@ static int load_active_game(const char *root)
         return g;
     }
     return GAME_FL27;
+#endif
 }
 
 static void save_active_game(const char *root, int game)
@@ -1047,6 +1052,7 @@ static void load_saved_config(const char *root, int game, SpflConfig *cfg)
     int is_pes21 = (game == GAME_PES21);
 
     default_config(cfg);
+    cfg->quick_launch = 1; /* Direct-boot like native PS5 games (hold OPTIONS / L1 / Triangle on boot or CREATE+OPTIONS in-game to open Launcher) */
     cfg->active_game = is_pes21 ? GAME_PES21 : GAME_FL27;
 
     if (is_pes21) {
@@ -1123,7 +1129,8 @@ static void load_saved_config(const char *root, int game, SpflConfig *cfg)
         if (strstr(s, "sider_on=0"))         cfg->sider_on = 0;
         if (strstr(s, "bgm_mode=4") || strstr(s, "bgm_mute=1")) cfg->bgm_mode = 1;
         else cfg->bgm_mode = 0;
-        if (strstr(s, "quick_launch=1"))     cfg->quick_launch = 1;
+        if (strstr(s, "quick_launch=0"))     cfg->quick_launch = 0;
+        else if (strstr(s, "quick_launch=1")) cfg->quick_launch = 1;
         free(buf);
     }
 }
@@ -1322,6 +1329,119 @@ void spfl27_apply_game_env(const char *root)
 }
 
 /* ---- Game Discovery & Prefix Setup ---- */
+extern int getdents(int fd, char *buf, int nbytes);
+
+static int overlay_should_copy_writable(const char *name, off_t sz)
+{
+    if (sz <= 0 || sz > (off_t)(2u << 20)) return 0;
+    return strcasecmp(name, "sider.ini") == 0 ||
+           strcasecmp(name, "sys.ini") == 0 ||
+           strcasecmp(name, "fl27-online.ini") == 0 ||
+           strcasecmp(name, "pes2021-online.ini") == 0 ||
+           strcasecmp(name, "switcher.ini") == 0 ||
+           strcasecmp(name, "DpFileList.bin") == 0;
+}
+
+static int overlay_should_recurse_dir(const char *name, int depth)
+{
+    if (depth == 0) {
+        return strcasecmp(name, "SiderAddons") == 0 ||
+               strcasecmp(name, "download") == 0 ||
+               strcasecmp(name, "Data") == 0;
+    }
+    if (depth == 1) {
+        return strcasecmp(name, "modules") == 0 ||
+               strcasecmp(name, "livecpk") == 0 ||
+               strcasecmp(name, "content") == 0;
+    }
+    return 0;
+}
+
+/* Writable .pw-symlinks Overlay for Full Standalone PKG (/app0/game -> /data/spfl27/game/SP Football Life 2027):
+ * Uses FreeBSD 11 getdents() (because libc opendir/readdir fails on PS5 /mnt/sandbox/.../app0 nullfs!)
+ * and prospero-win's native .pw-symlinks virtual link table (zero POSIX symlink import!) so multi-GB
+ * read-only game assets stay in /app0/game while Sider, PESBUL Online, camera presets, and NextPort Store
+ * Add-ons (Faces/Stadiums/Kits) remain 100% writable in /data! */
+static void overlay_link_dir(const char *src_dir, const char *dst_dir, int depth)
+{
+    mkdirs(dst_dir);
+    int fd = open(src_dir, O_RDONLY | O_DIRECTORY);
+    if (fd < 0) return;
+
+    uint8_t *dbuf = malloc(65536);
+    size_t cap = 8192, len = 0;
+    char *table = malloc(cap);
+    if (!dbuf || !table) {
+        free(dbuf);
+        free(table);
+        close(fd);
+        return;
+    }
+    table[0] = '\0';
+
+    int got;
+    while ((got = getdents(fd, (char *)dbuf, 65536)) > 0) {
+        size_t off = 0;
+        while (off + 8 <= (size_t)got) {
+            uint32_t fileno = 0;
+            uint16_t reclen = 0;
+            uint8_t namlen = 0;
+            memcpy(&fileno, dbuf + off, 4);
+            memcpy(&reclen, dbuf + off + 4, 2);
+            namlen = dbuf[off + 7];
+            if (reclen < 8 || off + reclen > (size_t)got) break;
+            if (fileno != 0 && namlen > 0 && off + 8 + namlen <= off + reclen) {
+                char name[256];
+                memcpy(name, dbuf + off + 8, namlen);
+                name[namlen] = '\0';
+                if (!(name[0] == '.' && (name[1] == '\0' || (name[1] == '.' && name[2] == '\0')))) {
+                    char sp[SPFL_PATH], dp[SPFL_PATH];
+                    if (snprintf(sp, sizeof(sp), "%s/%s", src_dir, name) < (int)sizeof(sp) &&
+                        snprintf(dp, sizeof(dp), "%s/%s", dst_dir, name) < (int)sizeof(dp)) {
+                        struct stat st;
+                        if (stat(sp, &st) == 0) {
+                            if (S_ISDIR(st.st_mode) && overlay_should_recurse_dir(name, depth)) {
+                                overlay_link_dir(sp, dp, depth + 1);
+                            } else {
+                                struct stat dst_st;
+                                if (stat(dp, &dst_st) != 0) {
+                                    if (!S_ISDIR(st.st_mode) && overlay_should_copy_writable(name, st.st_size)) {
+                                        size_t sz = 0;
+                                        uint8_t *b = read_whole_file(sp, 2u << 20, &sz);
+                                        if (b) { (void)write_whole_file(dp, b, sz); free(b); }
+                                    } else {
+                                        size_t need = strlen(name) + strlen(sp) + 4;
+                                        if (len + need >= cap) {
+                                            size_t ncap = cap * 2;
+                                            while (len + need >= ncap) ncap *= 2;
+                                            char *nt = realloc(table, ncap);
+                                            if (nt) { table = nt; cap = ncap; }
+                                        }
+                                        if (len + need < cap) {
+                                            len += (size_t)snprintf(table + len, cap - len, "%s\t%s\n", name, sp);
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+            off += reclen;
+        }
+    }
+    close(fd);
+    free(dbuf);
+
+    if (len > 0) {
+        char lt[SPFL_PATH];
+        if (snprintf(lt, sizeof(lt), "%s/.pw-symlinks", dst_dir) < (int)sizeof(lt)) {
+            (void)write_whole_file(lt, table, len);
+        }
+    }
+    free(table);
+}
+
 static int find_game_dir_for(int game, const char *app, char *out, size_t out_size)
 {
     if (game == GAME_PES21) {
@@ -1359,8 +1479,16 @@ static int find_game_dir_for(int game, const char *app, char *out, size_t out_si
         return -1;
     }
 
-    char app_game[SPFL_PATH];
+    char app_game[SPFL_PATH], app_exe[SPFL_PATH];
     snprintf(app_game, sizeof(app_game), "%s/game", app ? app : "/app0");
+    snprintf(app_exe, sizeof(app_exe), "%s/FL_2027.exe", app_game);
+    if (file_exists(app_exe)) {
+        /* Full PKG mode: ensure writable .pw-symlinks Overlay in /data/spfl27/game/SP Football Life 2027 */
+        const char *ov = "/data/spfl27/game/SP Football Life 2027";
+        overlay_link_dir(app_game, ov, 0);
+        snprintf(out, out_size, "%s", ov);
+        return 0;
+    }
     const char *candidates[] = {
         "/data/spfl27/game/SP Football Life 2027",
         "/data/SP Football Life 2027",
@@ -2017,7 +2145,7 @@ static void draw_card(SpflCanvas *c, const SpflFont *font, float x, float y, flo
     draw_text(c, font, 25.0f, tx, (int)(cy + 34.0f), sub_col,  sub,   0);
 }
 
-static void draw_game_switcher_bar(SpflCanvas *c, const SpflFont *font, int active_game,
+static void __attribute__((unused)) draw_game_switcher_bar(SpflCanvas *c, const SpflFont *font, int active_game,
                                    int has_fl27, int has_pes21)
 {
     /* Sleek top frosted-glass L1 / R1 dual-game pill switcher */
@@ -2112,7 +2240,9 @@ static void render_home(SpflCanvas *c, const SpflFont *font, int selected, const
     int found = game_dir[0] != 0;
     int on_ssd = found && strncmp(game_dir, "/data/", 6) == 0;
 
+#ifndef SPFL_STANDALONE_FL27
     draw_game_switcher_bar(c, font, g, game_dirs[GAME_FL27][0] != 0, game_dirs[GAME_PES21][0] != 0);
+#endif
 
     if (is_pes21) {
         if (!g_bg_pes21_pixels) {
@@ -2164,15 +2294,24 @@ static void render_home(SpflCanvas *c, const SpflFont *font, int selected, const
         int net_ok = (g_lan_ip[0] != 0);
         const char *fl_loc = !game_dirs[GAME_FL27][0] ? "Missing"
                            : (strncmp(game_dirs[GAME_FL27], "/data/", 6) == 0 ? "SSD" : "USB");
+        char bar[192];
+#ifdef SPFL_STANDALONE_FL27
+        snprintf(bar, sizeof(bar),
+                 "PS5 %s (%s)  •  SP FL 27: %s  •  Voice: %s",
+                 net_ok ? "Online" : "Offline",
+                 net_ok ? g_lan_ip : "No IP",
+                 fl_loc,
+                 (cfg->voice_chat > 0 && cfg->online_mode > 0) ? "ON" : "OFF");
+#else
         const char *p21_loc = !game_dirs[GAME_PES21][0] ? "Missing"
                             : (strncmp(game_dirs[GAME_PES21], "/data/", 6) == 0 ? "SSD" : "USB");
-        char bar[192];
         snprintf(bar, sizeof(bar),
                  "PS5 %s (%s)  •  FL 27: %s  •  PES 2021: %s  •  Voice: %s",
                  net_ok ? "Online" : "Offline",
                  net_ok ? g_lan_ip : "No IP",
                  fl_loc, p21_loc,
                  (cfg->voice_chat > 0 && cfg->online_mode > 0) ? "ON" : "OFF");
+#endif
         float tw = measure_text(font, 20.0f, bar);
         float legend_w = 248.0f; /* | + △ Rescan + ○ Exit */
         float sw = 44.0f + tw + 24.0f + legend_w + 20.0f;
@@ -2514,8 +2653,13 @@ static void render_settings(SpflCanvas *c, const SpflFont *font, int tab, int ro
         /* Unified Hero Port Banner (no duplicate developer info) */
         draw_round_rect(c, px + 28.0f, py + 20.0f, pw - 56.0f, 120.0f, 18.0f, th.row_sel_bg);
         draw_round_frame(c, px + 28.0f, py + 20.0f, pw - 56.0f, 120.0f, 18.0f, 2.0f, th.accent_a, th.accent_b);
+#ifdef SPFL_STANDALONE_FL27
+        draw_text(c, font, 30.0f, 960, (int)(py + 58.0f), rgba(255, 255, 255, 255),
+                  "SP FOOTBALL LIFE 27  •  PS5 EDITION  v1.0.0", 1);
+#else
         draw_text(c, font, 30.0f, 960, (int)(py + 58.0f), rgba(255, 255, 255, 255),
                   "SP FOOTBALL LIFE 2027 & PES 2021  •  PS5 PORT  v1.3.4", 1);
+#endif
         draw_text(c, font, 22.0f, 960, (int)(py + 94.0f), th.val_sel_col,
                   "By Youss17   •   GitHub: @youss17x   •   X / Twitter: @Youss17x", 1);
         draw_text(c, font, 18.5f, 960, (int)(py + 125.0f), rgba(212, 224, 236, 230),
@@ -2547,15 +2691,27 @@ static void render_settings(SpflCanvas *c, const SpflFont *font, int tab, int ro
             draw_round_frame(c, dx0 + 24.0f, dy0 + 162.0f, lw - 48.0f, 48.0f, 12.0f, 1.3f, th.accent_a, th.accent_b);
             draw_text(c, font, 20.5f, (int)(dx0 + lw * 0.5f), (int)(dy0 + 193.0f), th.val_sel_col,
                       "github.com/youss17x/SP-FL-27-PS5/issues", 1);
+#ifdef SPFL_STANDALONE_FL27
+            draw_text(c, font, 19.0f, (int)(dx0 + 28.0f), (int)(dy0 + 252.0f), th.hint_col,
+                      "Please include your PS5 firmware, Sider / Online mode,", 0);
+            draw_text(c, font, 19.0f, (int)(dx0 + 28.0f), (int)(dy0 + 282.0f), th.hint_col,
+                      "and exact steps to reproduce.", 0);
+#else
             draw_text(c, font, 19.0f, (int)(dx0 + 28.0f), (int)(dy0 + 252.0f), th.hint_col,
                       "Please include your PS5 firmware, game (FL 27 / PES 21),", 0);
             draw_text(c, font, 19.0f, (int)(dx0 + 28.0f), (int)(dy0 + 282.0f), th.hint_col,
                       "Sider / Online mode & steps to reproduce.", 0);
+#endif
         } else {
             draw_text(c, font, 24.0f, (int)(dx0 + 28.0f), (int)(dy0 + 50.0f), rgba(255, 255, 255, 252),
                       "Support Future PS5 Ports", 0);
+#ifdef SPFL_STANDALONE_FL27
+            draw_text(c, font, 20.5f, (int)(dx0 + 28.0f), (int)(dy0 + 96.0f), rgba(212, 224, 236, 235),
+                      "Enjoying SP Football Life 27 on PlayStation 5?", 0);
+#else
             draw_text(c, font, 20.5f, (int)(dx0 + 28.0f), (int)(dy0 + 96.0f), rgba(212, 224, 236, 235),
                       "Enjoying Football Life 2027 & PES 2021 on PlayStation 5?", 0);
+#endif
             draw_text(c, font, 20.5f, (int)(dx0 + 28.0f), (int)(dy0 + 128.0f), rgba(212, 224, 236, 235),
                       "Scan the QR code on the right to support updates & new ports.", 0);
             draw_round_rect(c, dx0 + 24.0f, dy0 + 162.0f, lw - 48.0f, 48.0f, 12.0f, th.banner_bg);
@@ -2871,7 +3027,7 @@ static void run_fl27_switcher(uint32_t *pixels, const SpflFont *font, const char
     int restore_edit = 0;
 
     int sel = 0;
-    const int nrows = 8;
+    const int nrows = 9;
     uint32_t accept = (enter == 0) ? PAD_CIRCLE : PAD_CROSS;
     uint32_t back   = (enter == 0) ? PAD_CROSS  : PAD_CIRCLE;
     uint32_t prev = (g_pad_status == PW_OK && pw_pad_ps5_read(&g_pad) == PW_OK)
@@ -2898,7 +3054,7 @@ static void run_fl27_switcher(uint32_t *pixels, const SpflFont *font, const char
                 : "FL27 SWITCHER  •  PS5 NATIVE  (Official FL27 Options)";
             draw_text(&c, font, 32.0f, 960, (int)(py + 56.0f), rgba(255, 255, 255, 255), hdr, 1);
 
-            static const char *const labels[8] = {
+            static const char *const labels[9] = {
                 "Gameplay Engine  (Data/dt18_all.cpk)",
                 "Menu & Scoreboard Theme Color  (CPK + Lua)",
                 "Render Lighting Profile  (LUT)",
@@ -2906,9 +3062,10 @@ static void run_fl27_switcher(uint32_t *pixels, const SpflFont *font, const char
                 "Classic Teams & Legends  (Career / Edit)",
                 "Lockdown Mode  (Empty Stadiums)",
                 "Replay Cutscenes  (Goals / Highlights)",
+                "Background Music  (BGM Pack)",
                 "Official Database  (Stock EDIT00000000)"
             };
-            const char *vals[8];
+            const char *vals[9];
             vals[0] = k_sw_gp_labels[cur_sw.gameplay % 7];
             vals[1] = k_sw_theme_lbl[cur_sw.theme % 7];
             vals[2] = k_sw_lut_lbl[cur_sw.lighting % 3];
@@ -2916,9 +3073,10 @@ static void run_fl27_switcher(uint32_t *pixels, const SpflFont *font, const char
             vals[4] = cur_sw.classics ? "ON (Unlocked)" : "OFF (Stock)";
             vals[5] = cur_sw.lockdown ? "ON" : "OFF";
             vals[6] = cur_sw.replay ? "ON" : "OFF";
-            vals[7] = restore_edit ? "Restore v1.20" : "Keep Current";
+            vals[7] = cur_sw.bgm_avail ? k_sw_bgm_lbl[cur_sw.bgm % 9] : "Install via Add-ons";
+            vals[8] = restore_edit ? "Restore v1.20" : "Keep Current";
 
-            float ry = py + 94.0f, rh = 64.0f, gap = 10.0f;
+            float ry = py + 88.0f, rh = 58.0f, gap = 8.0f;
             for (int i = 0; i < nrows; i++) {
                 float y = ry + (float)i * (rh + gap);
                 draw_setting_row(&c, font, &th, px + 36.0f, y, pw - 72.0f, rh, i == sel,
@@ -2974,7 +3132,11 @@ static void run_fl27_switcher(uint32_t *pixels, const SpflFont *font, const char
             case 4: cur_sw.classics   = !cur_sw.classics; break;
             case 5: cur_sw.lockdown   = !cur_sw.lockdown; break;
             case 6: cur_sw.replay     = !cur_sw.replay; break;
-            case 7: restore_edit      = !restore_edit; break;
+            case 7:
+                if (cur_sw.bgm_avail) cur_sw.bgm = (cur_sw.bgm + dir + 9) % 9;
+                else snprintf(status_line, sizeof(status_line), "Install 'BGM Collection' from NextPort Store -> FL 27 -> Add-ons -> Mods!");
+                break;
+            case 8: restore_edit      = !restore_edit; break;
             default: break;
             }
             spfl_ds_sfx_play(SPFL_SFX_SWITCH);
@@ -3261,20 +3423,50 @@ void spfl27_console_run(const char *root, const char *app, void (*play_fn)(const
     g_lightbar_mode = -1;
     spfl_update_lightbar(0, cfgs[active_game].online_mode, active_game);
 
-    /* Quick Launch: boot straight into active game with zero menu flash (hold L1 to open menu) */
-    if (cfgs[active_game].quick_launch && game_dirs[active_game][0]) {
-        int l1_held = 0;
-        for (int i = 0; i < 16; i++) {
+    /* Check if player returned from in-game (CREATE + OPTIONS hold) to open the Launcher */
+    char open_flag[SPFL_PATH], ql_stamp[SPFL_PATH];
+    snprintf(open_flag, sizeof(open_flag), "%s/.open_launcher", root);
+    snprintf(ql_stamp, sizeof(ql_stamp), "%s/.ql_attempt", root);
+    int force_launcher = 0;
+    if (file_exists(open_flag)) {
+        unlink(open_flag);
+        unlink(ql_stamp);
+        force_launcher = 1;
+        snprintf(status_msg, sizeof(status_msg), "Returned to Launcher (CREATE + OPTIONS)");
+    } else if (file_exists(ql_stamp)) {
+        /* Anti-loop guard: if a quick-launch exited within 20s, open Launcher instead of looping */
+        size_t slen = 0;
+        uint8_t *sbuf = read_whole_file(ql_stamp, 64, &slen);
+        unlink(ql_stamp);
+        if (sbuf) {
+            long long prev_ts = strtoll((const char *)sbuf, NULL, 10);
+            free(sbuf);
+            long long now_ts = (long long)time(NULL);
+            if (prev_ts > 0 && now_ts >= prev_ts && (now_ts - prev_ts) < 20) {
+                force_launcher = 1;
+                snprintf(status_msg, sizeof(status_msg), "Game exited early — Launcher opened");
+            }
+        }
+    }
+
+    /* Fast Auto-Launch: boot straight into active game like a native PS5 title
+     * (hold OPTIONS, Triangle, or L1 during startup — or CREATE + OPTIONS in-game — to open Launcher) */
+    if (!force_launcher && cfgs[active_game].quick_launch && game_dirs[active_game][0]) {
+        int menu_held = 0;
+        for (int i = 0; i < 45; i++) { /* ~0.72s responsive check window */
             if (g_pad_status == PW_OK && pw_pad_ps5_read(&g_pad) == PW_OK) {
-                if (g_pad.core.previous_buttons & (PAD_L1 | 0x8u)) { l1_held = 1; break; }
+                if (g_pad.core.previous_buttons & (PAD_L1 | PAD_TRIANGLE | 0x8u)) { menu_held = 1; break; }
             }
             usleep(16000);
         }
-        if (l1_held) {
-            snprintf(status_msg, sizeof(status_msg), "Launcher opened (L1 held)");
+        if (menu_held) {
+            snprintf(status_msg, sizeof(status_msg), "Launcher opened");
         } else {
             char err[256] = "";
             if (prepare_for_play(root, app, game_dirs[active_game], &cfgs[active_game], err, sizeof(err)) == 0) {
+                char ts_buf[32];
+                int tsn = snprintf(ts_buf, sizeof(ts_buf), "%lld\n", (long long)time(NULL));
+                if (tsn > 0) (void)write_whole_file(ql_stamp, ts_buf, (size_t)tsn);
                 if (g_pad_status == PW_OK) pw_pad_ps5_close(&g_pad);
                 g_pad_status = PW_ERR_STATE;
                 play_fn(SPFL_PLAY_ID);
@@ -3471,6 +3663,7 @@ void spfl27_console_run(const char *root, const char *app, void (*play_fn)(const
             }
         } else {
             if (pressed & (PAD_LEFT | PAD_RIGHT)) { selected = 1 - selected; status_msg[0] = 0; spfl_ds_sfx_play(SPFL_SFX_MOVE); dirty = 1; }
+#ifndef SPFL_STANDALONE_FL27
             if (pressed & (PAD_L1 | PAD_R1)) {
                 active_game = (pressed & PAD_R1)
                     ? ((active_game + 1) % GAME_COUNT)
@@ -3484,6 +3677,7 @@ void spfl27_console_run(const char *root, const char *app, void (*play_fn)(const
                 status_msg[0] = 0;
                 dirty = 1;
             }
+#endif
             if (pressed & PAD_SQUARE) {
                 int tr = bgm_skip_track(+1);
                 if (tr > 0) {
@@ -3493,12 +3687,19 @@ void spfl27_console_run(const char *root, const char *app, void (*play_fn)(const
             }
             if (pressed & PAD_TRIANGLE) {
                 (void)find_game_dir_for(GAME_FL27, app, game_dirs[GAME_FL27], SPFL_PATH);
+#ifndef SPFL_STANDALONE_FL27
                 (void)find_game_dir_for(GAME_PES21, app, game_dirs[GAME_PES21], SPFL_PATH);
+#endif
                 (void)spfl_detect_lan_ip(g_lan_ip, sizeof(g_lan_ip));
                 sider_state_load(cur_game_dir, &sider);
+#ifdef SPFL_STANDALONE_FL27
+                snprintf(status_msg, sizeof(status_msg), "Rescanned storage  •  SP FL 27: %s",
+                         game_dirs[GAME_FL27][0] ? "OK" : "Missing");
+#else
                 snprintf(status_msg, sizeof(status_msg), "Rescanned storage  •  FL 27: %s  •  PES 2021: %s",
                          game_dirs[GAME_FL27][0] ? "OK" : "Missing",
                          game_dirs[GAME_PES21][0] ? "OK" : "Missing");
+#endif
                 dirty = 1;
             }
             if (pressed & back) {

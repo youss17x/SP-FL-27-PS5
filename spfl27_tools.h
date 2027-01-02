@@ -19,6 +19,7 @@
 #include "spfl27_stadium_db.h"
 
 static int spfl_auto_map_stadiums(const char *game_dir);
+static int spfl_auto_mount_livecpk(const char *game_dir);
 
 typedef void (*SpflProgressFn)(const char *title, const char *detail, float frac, void *ctx);
 
@@ -671,7 +672,152 @@ static void sider_sync_online_mode(const char *game_dir, int online_mode, int is
     (void)write_whole_file(path, out, olen);
     free(out);
     free(buf);
-    if (online_mode == 0) (void)spfl_auto_map_stadiums(game_dir);
+    if (online_mode == 0) {
+        (void)spfl_auto_map_stadiums(game_dir);
+        (void)spfl_auto_mount_livecpk(game_dir);
+    }
+}
+
+static const char *spfl_find_ci(const char *hay, const char *needle)
+{
+    size_t nl = strlen(needle);
+    if (nl == 0) return hay;
+    for (; *hay; hay++) {
+        size_t i = 0;
+        while (i < nl && hay[i] && tolower((unsigned char)hay[i]) == tolower((unsigned char)needle[i])) i++;
+        if (i == nl) return hay;
+    }
+    return NULL;
+}
+
+/* Auto-mount any custom livecpk mod folders dropped into SiderAddons/livecpk/
+ * (e.g. Adboards, Chants, Turf, Atmosphere) by adding `cpk.root = ".\livecpk\<Name>"`
+ * to sider.ini if not already present. Never touches stock SmokePatch roots. */
+static int spfl_auto_mount_livecpk(const char *game_dir)
+{
+    if (!game_dir || !game_dir[0]) return 0;
+    char ini[1024];
+    if (spfl_find_sider_ini(game_dir, ini, sizeof(ini)) != 0) return 0;
+
+    char sdir[1024];
+    snprintf(sdir, sizeof(sdir), "%s", ini);
+    char *sl = strrchr(sdir, '/');
+    if (!sl) return 0;
+    *sl = 0;
+
+    char ldir[1088];
+    snprintf(ldir, sizeof(ldir), "%s/livecpk", sdir);
+    DIR *d = opendir(ldir);
+    if (!d) return 0;
+
+    char mods[32][128];
+    int nmods = 0;
+    struct dirent *ent;
+    while ((ent = readdir(d)) != NULL && nmods < 32) {
+        const char *n = ent->d_name;
+        if (n[0] == '.') continue;
+        if (spfl_ci_eq(n, "root") || spfl_ci_eq(n, "nobk_fl27") ||
+            spfl_ci_eq(n, "FL27_ONLINE_TEAMPLAY1")) continue;
+        char full[1280];
+        snprintf(full, sizeof(full), "%s/%s", ldir, n);
+        struct stat st;
+        if (stat(full, &st) == 0 && S_ISDIR(st.st_mode)) {
+            snprintf(mods[nmods++], 128, "%s", n);
+        }
+    }
+    closedir(d);
+
+    size_t sz = 0;
+    char *buf = (char *)read_whole_file(ini, 1024 * 1024, &sz);
+    if (!buf) return 0;
+
+    char add_block[8192];
+    size_t ab_len = 0;
+    int added = 0;
+    for (int i = 0; i < nmods; i++) {
+        char needle[192];
+        snprintf(needle, sizeof(needle), "livecpk\\%s\"", mods[i]);
+        char needle2[192];
+        snprintf(needle2, sizeof(needle2), "livecpk/%s\"", mods[i]);
+        if (spfl_find_ci(buf, needle) || spfl_find_ci(buf, needle2)) continue;
+        int w = snprintf(add_block + ab_len, sizeof(add_block) - ab_len,
+                         "cpk.root = \".\\livecpk\\%s\"\r\n", mods[i]);
+        if (w > 0 && ab_len + (size_t)w < sizeof(add_block)) {
+            ab_len += (size_t)w;
+            added++;
+        }
+    }
+
+    /* Also auto-register known community Lua modules if present in SiderAddons/modules/ */
+    static const struct { const char *name; int def_on; } k_comm_lua[] = {
+        { "Fox_Core.lua",                1 },
+        { "Fox_FreeHeart.lua",           1 },
+        { "Fox_Movement.lua",            1 },
+        { "Fox_BallPhysics.lua",         1 },
+        { "Fox_Control.lua",             1 },
+        { "camera_dinamica.lua",         1 },
+        { "TouchlineRealismMarket.lua",  1 },
+        { "kit_slots.lua",               1 },
+        { "UnlockCam.lua",               1 },
+        { "awaygoals.lua",               0 },
+        { "ShotControlMod.lua",          0 },
+        { "CalcioM_FootballAI.lua",      0 },
+        { "CalcioM_MovementControl.lua", 0 },
+        { "calciom_pass_schuss.lua",     0 },
+        { NULL,                          0 }
+    };
+    char lua_block[3072];
+    size_t lb_len = 0;
+    int lua_added = 0;
+    for (int i = 0; k_comm_lua[i].name; i++) {
+        char lp[1280];
+        snprintf(lp, sizeof(lp), "%s/modules/%s", sdir, k_comm_lua[i].name);
+        struct stat lst;
+        if (stat(lp, &lst) != 0 || !S_ISREG(lst.st_mode)) continue;
+        if (spfl_find_ci(buf, k_comm_lua[i].name)) continue;
+        int w = snprintf(lua_block + lb_len, sizeof(lua_block) - lb_len,
+                         "%slua.module = \"%s\"\r\n",
+                         k_comm_lua[i].def_on ? "" : ";", k_comm_lua[i].name);
+        if (w > 0 && lb_len + (size_t)w < sizeof(lua_block)) {
+            lb_len += (size_t)w;
+            lua_added++;
+        }
+    }
+    if (added == 0 && lua_added == 0) { free(buf); return 0; }
+
+    size_t cap = sz + ab_len + lb_len + 64;
+    char *out = (char *)malloc(cap);
+    if (!out) { free(buf); return 0; }
+
+    size_t olen = 0;
+    const char *anchor = (ab_len > 0) ? spfl_find_ci(buf, "livecpk\\root\"") : NULL;
+    if (anchor) {
+        const char *eol = strchr(anchor, '\n');
+        size_t pos = eol ? (size_t)(eol - buf + 1) : sz;
+        memcpy(out, buf, pos);
+        olen = pos;
+        memcpy(out + olen, add_block, ab_len);
+        olen += ab_len;
+        memcpy(out + olen, buf + pos, sz - pos);
+        olen += (sz - pos);
+    } else {
+        memcpy(out, buf, sz);
+        olen = sz;
+        if (ab_len > 0) {
+            if (olen > 0 && out[olen - 1] != '\n') { out[olen++] = '\r'; out[olen++] = '\n'; }
+            memcpy(out + olen, add_block, ab_len);
+            olen += ab_len;
+        }
+    }
+    if (lb_len > 0) {
+        if (olen > 0 && out[olen - 1] != '\n') { out[olen++] = '\r'; out[olen++] = '\n'; }
+        memcpy(out + olen, lua_block, lb_len);
+        olen += lb_len;
+    }
+    (void)write_whole_file(ini, out, olen);
+    free(out);
+    free(buf);
+    return added + lua_added;
 }
 
 /* Auto-quarantine conflicting PC graphics hook DLLs (ReShade / RenoDX / external DXGI/D3D11)
@@ -1345,6 +1491,7 @@ typedef struct SpflSiderModList {
 static void sider_mod_list_load(const char *game_dir, SpflSiderModList *ml)
 {
     memset(ml, 0, sizeof(*ml));
+    (void)spfl_auto_mount_livecpk(game_dir);
     if (spfl_find_sider_ini(game_dir, ml->ini_path, sizeof(ml->ini_path)) != 0) return;
     size_t len = 0;
     uint8_t *buf = read_whole_file(ml->ini_path, 512 * 1024, &len);
