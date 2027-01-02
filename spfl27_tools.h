@@ -814,6 +814,13 @@ static int spfl_auto_mount_livecpk(const char *game_dir)
         memcpy(out + olen, lua_block, lb_len);
         olen += lb_len;
     }
+    /* Disable Sider's default LT/RT (L2/R2) module-switch hijack so our PS5 DualSense
+     * bridge has clean, conflict-free L1/R1 (modules) and L2/R2 (-/+ camera zoom). */
+    if (!spfl_find_ci(buf, "gamepad.overlay.next-module")) {
+        const char *gp_fix = "\r\ngamepad.overlay.next-module = \"\"\r\ngamepad.overlay.prev-module = \"\"\r\n";
+        size_t gl = strlen(gp_fix);
+        if (olen + gl < cap) { memcpy(out + olen, gp_fix, gl); olen += gl; }
+    }
     (void)write_whole_file(ini, out, olen);
     free(out);
     free(buf);
