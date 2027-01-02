@@ -783,9 +783,10 @@ static int spfl_auto_mount_livecpk(const char *game_dir)
             lua_added++;
         }
     }
-    if (added == 0 && lua_added == 0) { free(buf); return 0; }
+    int need_gp_fix = !spfl_find_ci(buf, "gamepad.overlay.next-module");
+    if (added == 0 && lua_added == 0 && !need_gp_fix) { free(buf); return 0; }
 
-    size_t cap = sz + ab_len + lb_len + 64;
+    size_t cap = sz + ab_len + lb_len + 160;
     char *out = (char *)malloc(cap);
     if (!out) { free(buf); return 0; }
 
