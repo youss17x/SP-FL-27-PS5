@@ -1,5 +1,5 @@
 /* SPDX-License-Identifier: GPL-3.0-or-later */
-/* SP FL 27 PS5 — Multi-Language UI Table (Auto + 8 Languages) & Arabic RTL Shaper */
+/* SP FL 27 PS5 — Full 8-Language UI Table (Auto + EN/AR/FR/ES/PT/TR/IT/DE) & Arabic RTL Shaper */
 #ifndef SPFL27_LANG_H
 #define SPFL27_LANG_H
 
@@ -32,6 +32,7 @@ static const char *const g_spfl_lang_names[SPFL_LANG_COUNT] = {
 };
 
 typedef struct SpflLang {
+    /* Home & Common */
     const char *play_fl27;
     const char *play_pes21;
     const char *settings;
@@ -40,6 +41,10 @@ typedef struct SpflLang {
     const char *exit_lbl;
     const char *on_lbl;
     const char *off_lbl;
+    const char *btn_run;
+    const char *btn_open;
+    const char *val_default;
+    const char *val_off_fast;
 
     /* Settings Tabs */
     const char *tab_display;
@@ -81,8 +86,50 @@ typedef struct SpflLang {
     const char *row_cam_preset;
     const char *row_weather;
 
-    /* Switcher & Common Footer Hints */
+    /* Mods & Patches Tab */
+    const char *sec_usb_inst;
+    const char *sec_mod_tools;
+    const char *mod_patches;
+    const char *mod_optfile;
+    const char *mod_manager;
+    const char *mod_dpfile;
+    const char *mod_stadium_chk;
+    const char *mod_conflict;
+    const char *mod_switcher;
+
+    /* Saves & System Tab */
+    const char *sec_savedata;
+    const char *sec_storage;
+    const char *sys_snapshots;
+    const char *sys_bridge;
+    const char *sys_backup;
+    const char *sys_restore;
+    const char *sys_copy_ssd;
+    const char *sys_clear_cache;
+    const char *sys_ping_test;
+    const char *sys_voice_test;
+
+    /* About Tab */
+    const char *about_issues;
+    const char *about_kofi;
+    const char *about_scan;
+
+    /* FL27 Switcher Rows */
+    const char *sw_gp;
+    const char *sw_theme;
+    const char *sw_lut;
+    const char *sw_ctrl;
+    const char *sw_classics;
+    const char *sw_lockdown;
+    const char *sw_replay;
+    const char *sw_bgm;
+    const char *sw_edit;
+
+    /* Footer Hints */
+    const char *hint_switch_tab;
+    const char *hint_nav;
     const char *hint_select;
+    const char *hint_save_back;
     const char *hint_apply;
     const char *hint_apply_exit;
     const char *hint_back;
@@ -92,7 +139,7 @@ static const SpflLang g_spfl_langs[8] = {
     /* 0: English */
     {
         "PLAY FL 27", "PLAY PES 2021", "SETTINGS", "Not Installed  •  Connect USB",
-        "Rescan", "Exit", "ON", "OFF",
+        "Rescan", "Exit", "ON", "OFF", "Run", "Open", "Default", "OFF (Fast Boot)",
         "DISPLAY & GFX", "ONLINE & SIDER", "MODS & PATCHES", "SAVES & SYSTEM", "ABOUT",
         "Interface Language", "Quick Graphics Preset", "Resolution", "120 FPS Frame Generation",
         "In-Game Frame Rate", "Replays & Demo Frame Rate", "HDR Output", "VSync",
@@ -101,12 +148,28 @@ static const SpflLang g_spfl_langs[8] = {
         "Online Mode", "Online UDP Port (P2P)", "Voice Chat", "Voice Output", "Voice Volume",
         "Built-in Sider Loader", "Sider Overlay Menu", "Sider: Stadium Server", "Sider: Scoreboards",
         "Sider: Kits & Badges", "Sider: Camera Mod", "Pro Camera Preset", "Sider: Weather & Nets",
-        "Select / Change", "Apply Now", "Apply & Exit", "Back"
+        "USB INSTALLERS", "MODS & GAMEPLAY TOOLS",
+        "Install Patches / WEPES / Sider (USB)", "Quick Install Option File (USB: EDIT00000000)",
+        "Sider Mod Manager (Browse & Toggle CPK / Lua)", "Auto DpFileList.bin Generator (download/*.cpk)",
+        "Stadium Server Health Checker (Verify Paths)", "Mod Conflict & Sider Log Checker",
+        "FL27 Switcher (Gameplay / Theme / LUT / BGM)",
+        "SAVE DATA", "STORAGE & DIAGNOSTICS",
+        "Quick Save Snapshots (3 SSD Slots • No USB)", "Career & Save Web Bridge (LAN :8027)",
+        "Backup Saves to USB", "Restore Saves from USB",
+        "Copy Game from USB to SSD (Faster Boot)", "Clear Shader Cache (RADV / DXVK / VKD3D)",
+        "Online Server & Ping Test", "Test Microphone (DualSense / Headset)",
+        "GITHUB ISSUES", "SUPPORT ON KO-FI", "Scan with your phone camera",
+        "Gameplay Engine (Data/dt18_all.cpk)", "Menu & Scoreboard Theme Color",
+        "Render Lighting Profile (LUT)", "Controller Button Icons (HUD)",
+        "Classic Teams & Legends", "Lockdown Mode (Empty Stadiums)",
+        "Replay Cutscenes (Goals / Highlights)", "Background Music (BGM Pack)",
+        "Official Database (Stock EDIT00000000)",
+        "Switch Tab", "Navigate", "Select / Change", "Save & Back", "Apply Now", "Apply & Exit", "Back"
     },
     /* 1: Arabic */
     {
         "تشغيل FL 27", "تشغيل PES 2021", "الإعدادات", "غير مثبّتة  •  وصّل USB",
-        "فحص", "خروج", "تشغيل", "إيقاف",
+        "فحص", "خروج", "تشغيل", "إيقاف", "تنفيذ", "فتح", "افتراضي", "إيقاف (تشغيل سريع)",
         "العرض والرسوم", "أونلاين و Sider", "المودات", "الحفظ والنظام", "حول",
         "لغة الواجهة", "إعدادات رسوم جاهزة", "دقة العرض", "توليد 120 فريم",
         "فريمات اللعب", "فريمات الإعادة", "إخراج HDR", "المزامنة VSync",
@@ -115,12 +178,28 @@ static const SpflLang g_spfl_langs[8] = {
         "وضع الأونلاين", "منفذ UDP (P2P)", "المحادثة الصوتية", "مخرج الصوت", "مستوى الصوت",
         "مشغّل Sider المدمج", "قائمة Sider داخل اللعبة", "سيرفر الملاعب", "لوحات النتائج",
         "الأطقم والشارات", "مود الكاميرا", "زاوية الكاميرا", "الطقس والشباك",
-        "اختيار / تغيير", "تطبيق الآن", "تطبيق وخروج", "رجوع"
+        "تثبيت من USB", "أدوات المودات واللعب",
+        "تثبيت الباتشات و Sider من USB", "تثبيت أوبشن فايل سريع (EDIT00000000)",
+        "مدير مودات Sider (تفعيل وتعطيل Lua / CPK)", "مولّد DpFileList.bin التلقائي",
+        "فحص وربط سيرفر الملاعب", "فحص تعارضات المودات وسجل Sider",
+        "مبدّل FL27 Switcher (اللعب / الثيم / الإضاءة / BGM)",
+        "ملفات الحفظ", "التخزين والفحص",
+        "نقاط حفظ سريعة على SSD (بدون USB)", "جسر الويب للـ Master League (:8027)",
+        "نسخ احتياطي للتخزين إلى USB", "استعادة التخزين من USB",
+        "نسخ اللعبة من USB إلى SSD (أسرع)", "مسح ذاكرة الشيدر (RADV / DXVK)",
+        "اختبار سيرفر الأونلاين والـ Ping", "اختبار الميكروفون (DualSense / سماعة)",
+        "مشاكل GitHub", "الدعم على Ko-fi", "امسح الرمز بكاميرا هاتفك",
+        "محرك اللعب (dt18_all.cpk)", "لون الثيم ولوحة النتائج",
+        "إضاءة الملعب (LUT)", "أيقونات أزرار اليد (HUD)",
+        "الفرق الكلاسيكية والأساطير", "وضع الإغلاق (ملاعب فارغة)",
+        "لقطات الإعادة والأهداف", "موسيقى الخلفية (حزمة BGM)",
+        "قاعدة البيانات الأصلية (EDIT00000000)",
+        "تبديل القسم", "تنقّل", "تغيير", "حفظ ورجوع", "تطبيق الآن", "تطبيق وخروج", "رجوع"
     },
     /* 2: French */
     {
         "JOUER FL 27", "JOUER PES 2021", "PARAMÈTRES", "Non installé  •  Brancher USB",
-        "Scanner", "Quitter", "OUI", "NON",
+        "Scanner", "Quitter", "OUI", "NON", "Lancer", "Ouvrir", "Par défaut", "NON (Démarrage rapide)",
         "AFFICHAGE", "EN LIGNE & SIDER", "MODS & PATCHS", "SYSTÈME", "À PROPOS",
         "Langue de l'interface", "Préréglage Graphique", "Résolution", "Génération 120 FPS",
         "FPS en Match", "FPS Ralenti & Démo", "Sortie HDR", "VSync",
@@ -129,12 +208,28 @@ static const SpflLang g_spfl_langs[8] = {
         "Mode En Ligne", "Port UDP (P2P)", "Chat Vocal", "Sortie Vocale", "Volume Vocal",
         "Sider Intégré", "Menu Overlay Sider", "Serveur de Stades", "Tableaux de Score",
         "Maillots & Badges", "Mod Caméra", "Préréglage Caméra", "Météo & Filets",
-        "Choisir / Modifier", "Appliquer", "Appliquer & Quitter", "Retour"
+        "INSTALLATEURS USB", "OUTILS MODS & GAMEPLAY",
+        "Installer Patchs / WEPES / Sider (USB)", "Installer Option File (USB: EDIT00000000)",
+        "Gestionnaire de Mods Sider (CPK / Lua)", "Générateur Auto DpFileList.bin",
+        "Vérificateur Serveur de Stades", "Vérificateur Conflits & Logs Sider",
+        "FL27 Switcher (Gameplay / Thème / LUT / BGM)",
+        "SAUVEGARDES", "STOCKAGE & DIAGNOSTIC",
+        "Sauvegardes Rapides SSD (3 emplacements)", "Pont Web Carrière & Saves (LAN :8027)",
+        "Sauvegarder vers USB", "Restaurer depuis USB",
+        "Copier le Jeu USB vers SSD (Plus rapide)", "Vider le Cache Shader (RADV / DXVK)",
+        "Test Serveur En Ligne & Ping", "Tester le Microphone (DualSense / Casque)",
+        "ISSUES GITHUB", "SOUTENIR SUR KO-FI", "Scannez avec votre téléphone",
+        "Moteur Gameplay (dt18_all.cpk)", "Couleur Thème & Tableau",
+        "Profil d'Éclairage (LUT)", "Icônes Manette (HUD)",
+        "Équipes Classiques & Légendes", "Mode Huis Clos (Stades Vides)",
+        "Ralentis & Cinématiques", "Musique de Fond (Pack BGM)",
+        "Base Officielle (EDIT00000000)",
+        "Onglet", "Naviguer", "Modifier", "Sauvegarder", "Appliquer", "Appliquer & Quitter", "Retour"
     },
     /* 3: Spanish */
     {
         "JUGAR FL 27", "JUGAR PES 2021", "AJUSTES", "No instalado  •  Conectar USB",
-        "Escanear", "Salir", "SÍ", "NO",
+        "Escanear", "Salir", "SÍ", "NO", "Ejecutar", "Abrir", "Predeterminado", "NO (Inicio Rápido)",
         "PANTALLA Y GFX", "ONLINE Y SIDER", "MODS Y PARCHES", "SISTEMA", "ACERCA DE",
         "Idioma de Interfaz", "Preajuste Gráfico", "Resolución", "Generación 120 FPS",
         "FPS en Partido", "FPS Repeticiones", "Salida HDR", "VSync",
@@ -143,12 +238,28 @@ static const SpflLang g_spfl_langs[8] = {
         "Modo Online", "Puerto UDP (P2P)", "Chat de Voz", "Salida de Voz", "Volumen de Voz",
         "Sider Integrado", "Menú Overlay Sider", "Servidor de Estadios", "Marcadores",
         "Equipaciones y Parches", "Mod de Cámara", "Preajuste de Cámara", "Clima y Redes",
-        "Seleccionar / Cambiar", "Aplicar Ahora", "Aplicar y Salir", "Volver"
+        "INSTALADORES USB", "HERRAMIENTAS DE MODS",
+        "Instalar Parches / WEPES / Sider (USB)", "Instalar Option File (USB: EDIT00000000)",
+        "Gestor de Mods Sider (CPK / Lua)", "Generador Auto DpFileList.bin",
+        "Verificador Servidor de Estadios", "Comprobar Conflictos y Log Sider",
+        "FL27 Switcher (Gameplay / Tema / LUT / BGM)",
+        "PARTIDAS GUARDADAS", "ALMACENAMIENTO Y RED",
+        "Guardado Rápido SSD (3 ranuras)", "Puente Web Carrera y Saves (LAN :8027)",
+        "Respaldar Partidas a USB", "Restaurar Partidas desde USB",
+        "Copiar Juego de USB a SSD (Más rápido)", "Limpiar Caché Shader (RADV / DXVK)",
+        "Prueba de Servidor Online y Ping", "Probar Micrófono (DualSense / Auriculares)",
+        "GITHUB ISSUES", "APOYAR EN KO-FI", "Escanea con la cámara del móvil",
+        "Motor de Juego (dt18_all.cpk)", "Color de Tema y Marcador",
+        "Perfil de Iluminación (LUT)", "Iconos de Mando (HUD)",
+        "Equipos Clásicos y Leyendas", "Modo Puerta Cerrada (Sin Público)",
+        "Repeticiones de Goles", "Música de Fondo (Pack BGM)",
+        "Base Oficial (EDIT00000000)",
+        "Pestaña", "Navegar", "Cambiar", "Guardar y Salir", "Aplicar Ahora", "Aplicar y Salir", "Volver"
     },
     /* 4: Portuguese */
     {
         "JOGAR FL 27", "JOGAR PES 2021", "CONFIGURAÇÕES", "Não instalado  •  Conecte USB",
-        "Verificar", "Sair", "SIM", "NÃO",
+        "Verificar", "Sair", "SIM", "NÃO", "Executar", "Abrir", "Padrão", "NÃO (Início Rápido)",
         "TELA E GRÁFICOS", "ONLINE E SIDER", "MODS E PATCHES", "SISTEMA", "SOBRE",
         "Idioma da Interface", "Predefinição Gráfica", "Resolução", "Geração 120 FPS",
         "FPS em Jogo", "FPS Replays", "Saída HDR", "VSync",
@@ -157,12 +268,28 @@ static const SpflLang g_spfl_langs[8] = {
         "Modo Online", "Porta UDP (P2P)", "Chat de Voz", "Saída de Voz", "Volume de Voz",
         "Sider Integrado", "Menu Overlay Sider", "Servidor de Estádios", "Placares",
         "Uniformes e Emblemas", "Mod de Câmera", "Predefinição Câmera", "Clima e Redes",
-        "Selecionar / Alterar", "Aplicar Agora", "Aplicar e Sair", "Voltar"
+        "INSTALADORES USB", "FERRAMENTAS DE MODS",
+        "Instalar Patches / WEPES / Sider (USB)", "Instalar Option File (USB: EDIT00000000)",
+        "Gerenciador de Mods Sider (CPK / Lua)", "Gerador Auto DpFileList.bin",
+        "Verificador Servidor de Estádios", "Verificar Conflitos e Log Sider",
+        "FL27 Switcher (Gameplay / Tema / LUT / BGM)",
+        "DADOS SALVOS", "ARMAZENAMENTO E REDE",
+        "Snapshots Rápidos SSD (3 slots)", "Ponte Web Carreira e Saves (LAN :8027)",
+        "Backup de Saves para USB", "Restaurar Saves do USB",
+        "Copiar Jogo do USB para SSD", "Limpar Cache Shader (RADV / DXVK)",
+        "Teste de Servidor Online e Ping", "Testar Microfone (DualSense / Headset)",
+        "GITHUB ISSUES", "APOIAR NO KO-FI", "Escaneie com a câmera do celular",
+        "Motor de Jogo (dt18_all.cpk)", "Cor do Tema e Placar",
+        "Perfil de Iluminação (LUT)", "Ícones do Controle (HUD)",
+        "Times Clássicos e Lendas", "Portões Fechados (Estádios Vazios)",
+        "Replays e Melhores Momentos", "Música de Fundo (Pack BGM)",
+        "Base Oficial (EDIT00000000)",
+        "Aba", "Navegar", "Alterar", "Salvar e Voltar", "Aplicar Agora", "Aplicar e Sair", "Voltar"
     },
     /* 5: Turkish */
     {
         "FL 27 OYNA", "PES 2021 OYNA", "AYARLAR", "Kurulu Değil  •  USB Bağla",
-        "Tara", "Çıkış", "AÇIK", "KAPALI",
+        "Tara", "Çıkış", "AÇIK", "KAPALI", "Çalıştır", "Aç", "Varsayılan", "KAPALI (Hızlı Açılış)",
         "EKRAN VE GRAFİK", "ONLİNE VE SİDER", "MODLAR", "SİSTEM", "HAKKINDA",
         "Arayüz Dili", "Hızlı Grafik Ön Ayarı", "Çözünürlük", "120 FPS Kare Üretimi",
         "Maç İçi FPS", "Tekrar ve Demo FPS", "HDR Çıkışı", "VSync",
@@ -171,12 +298,28 @@ static const SpflLang g_spfl_langs[8] = {
         "Online Mod", "Online UDP Portu", "Sesli Sohbet", "Ses Çıkışı", "Ses Seviyesi",
         "Dahili Sider", "Sider Overlay Menüsü", "Stadyum Sunucusu", "Skor Tabelaları",
         "Formalar ve Rozetler", "Kamera Modu", "Kamera Ön Ayarı", "Hava ve Ağlar",
-        "Seç / Değiştir", "Şimdi Uygula", "Uygula ve Çık", "Geri"
+        "USB YÜKLEYİCİLER", "MOD VE OYNANIŞ ARAÇLARI",
+        "Yama / WEPES / Sider Yükle (USB)", "Option File Hızlı Yükle (USB)",
+        "Sider Mod Yöneticisi (CPK / Lua)", "Otomatik DpFileList.bin Oluşturucu",
+        "Stadyum Sunucusu Kontrolü", "Mod Çakışma ve Sider Log Kontrolü",
+        "FL27 Switcher (Oynanış / Tema / LUT / BGM)",
+        "KAYIT VERİLERİ", "DEPOLAMA VE TEST",
+        "Hızlı SSD Kayıt Noktaları (3 Slot)", "Kariyer ve Kayıt Web Köprüsü (:8027)",
+        "Kayıtları USB'ye Yedekle", "Kayıtları USB'den Geri Yükle",
+        "Oyunu USB'den SSD'ye Kopyala", "Shader Önbelleğini Temizle",
+        "Online Sunucu ve Ping Testi", "Mikrofon Testi (DualSense / Kulaklık)",
+        "GITHUB SORUNLARI", "KO-FI DESTEK", "Telefon kamerasıyla tara",
+        "Oynanış Motoru (dt18_all.cpk)", "Menü ve Skor Tabelası Rengi",
+        "Aydınlatma Profili (LUT)", "Kontrolcü Tuş Simgeleri (HUD)",
+        "Klasik Takımlar ve Efsaneler", "Seyircisiz Mod (Boş Stadyumlar)",
+        "Gol Tekrarları", "Arka Plan Müziği (BGM Paketi)",
+        "Resmi Veritabanı (EDIT00000000)",
+        "Sekme", "Gezin", "Değiştir", "Kaydet ve Çık", "Şimdi Uygula", "Uygula ve Çık", "Geri"
     },
     /* 6: Italian */
     {
         "GIOCA FL 27", "GIOCA PES 2021", "IMPOSTAZIONI", "Non installato  •  Collega USB",
-        "Scansiona", "Esci", "SÌ", "NO",
+        "Scansiona", "Esci", "SÌ", "NO", "Avvia", "Apri", "Predefinito", "NO (Avvio Rapido)",
         "VIDEO E GRAFICA", "ONLINE E SIDER", "MOD E PATCH", "SISTEMA", "INFO",
         "Lingua Interfaccia", "Preset Grafico", "Risoluzione", "Generazione 120 FPS",
         "FPS in Partita", "FPS Replay e Demo", "Uscita HDR", "VSync",
@@ -185,12 +328,28 @@ static const SpflLang g_spfl_langs[8] = {
         "Modalità Online", "Porta UDP (P2P)", "Chat Vocale", "Uscita Vocale", "Volume Voce",
         "Sider Integrato", "Menu Overlay Sider", "Server Stadi", "Tabelloni",
         "Divise e Stemmi", "Mod Telecamera", "Preset Telecamera", "Meteo e Reti",
-        "Seleziona / Cambia", "Applica Ora", "Applica ed Esci", "Indietro"
+        "INSTALLAZIONE USB", "STRUMENTI MOD E GAMEPLAY",
+        "Installa Patch / WEPES / Sider (USB)", "Installa Option File (USB: EDIT00000000)",
+        "Gestore Mod Sider (CPK / Lua)", "Generatore Auto DpFileList.bin",
+        "Verifica Server Stadi", "Controllo Conflitti e Log Sider",
+        "FL27 Switcher (Gameplay / Tema / LUT / BGM)",
+        "SALVATAGGI", "ARCHIVIAZIONE E RETE",
+        "Salvataggi Rapidi SSD (3 Slot)", "Ponte Web Carriera e Save (LAN :8027)",
+        "Backup Salvataggi su USB", "Ripristina Salvataggi da USB",
+        "Copia Gioco da USB a SSD", "Pulisci Cache Shader (RADV / DXVK)",
+        "Test Server Online e Ping", "Test Microfono (DualSense / Cuffie)",
+        "GITHUB ISSUES", "SUPPORTA SU KO-FI", "Scansiona con lo smartphone",
+        "Motore Gameplay (dt18_all.cpk)", "Colore Tema e Tabellone",
+        "Profilo Illuminazione (LUT)", "Icone Controller (HUD)",
+        "Squadre Classiche e Leggende", "Porte Chiuse (Stadi Vuoti)",
+        "Replay Gol e Azioni", "Musica di Sottofondo (Pack BGM)",
+        "Database Ufficiale (EDIT00000000)",
+        "Scheda", "Naviga", "Cambia", "Salva ed Esci", "Applica Ora", "Applica ed Esci", "Indietro"
     },
     /* 7: German */
     {
         "FL 27 SPIELEN", "PES 2021 SPIELEN", "EINSTELLUNGEN", "Nicht installiert  •  USB verbinden",
-        "Scannen", "Beenden", "EIN", "AUS",
+        "Scannen", "Beenden", "EIN", "AUS", "Starten", "Öffnen", "Standard", "AUS (Schnellstart)",
         "ANZEIGE & GFX", "ONLINE & SIDER", "MODS & PATCHES", "SYSTEM", "ÜBER",
         "Menüsprache", "Grafik-Voreinstellung", "Auflösung", "120 FPS Frame-Gen",
         "Spiel-Bildrate", "Wiederholung FPS", "HDR-Ausgabe", "VSync",
@@ -199,7 +358,23 @@ static const SpflLang g_spfl_langs[8] = {
         "Online-Modus", "Online UDP-Port", "Sprachchat", "Sprachausgabe", "Sprachlautstärke",
         "Integrierter Sider", "Sider Overlay-Menü", "Stadion-Server", "Anzeigetafeln",
         "Trikots & Abzeichen", "Kamera-Mod", "Kamera-Preset", "Wetter & Netze",
-        "Wählen / Ändern", "Anwenden", "Anwenden & Zurück", "Zurück"
+        "USB-INSTALLER", "MOD- & GAMEPLAY-TOOLS",
+        "Patches / WEPES / Sider installieren (USB)", "Option File installieren (USB: EDIT00000000)",
+        "Sider Mod-Manager (CPK / Lua)", "Auto DpFileList.bin Generator",
+        "Stadion-Server Prüfung", "Mod-Konflikt & Sider-Log Prüfung",
+        "FL27 Switcher (Gameplay / Thema / LUT / BGM)",
+        "SPEICHERDATEN", "SPEICHER & DIAGNOSE",
+        "Schnell-Snapshots auf SSD (3 Slots)", "Karriere & Save Web-Bridge (LAN :8027)",
+        "Spielstände auf USB sichern", "Spielstände von USB wiederherstellen",
+        "Spiel von USB auf SSD kopieren", "Shader-Cache leeren (RADV / DXVK)",
+        "Online-Server & Ping-Test", "Mikrofon testen (DualSense / Headset)",
+        "GITHUB ISSUES", "AUF KO-FI UNTERSTÜTZEN", "Mit Handykamera scannen",
+        "Gameplay-Engine (dt18_all.cpk)", "Menü- & Anzeigetafel-Farbe",
+        "Beleuchtungsprofil (LUT)", "Controller-Symbole (HUD)",
+        "Klassische Teams & Legenden", "Geisterspiele (Leere Stadien)",
+        "Tor-Wiederholungen", "Hintergrundmusik (BGM-Paket)",
+        "Offizielle Datenbank (EDIT00000000)",
+        "Tab", "Navigieren", "Ändern", "Speichern", "Anwenden", "Anwenden & Zurück", "Zurück"
     }
 };
 
@@ -303,7 +478,6 @@ static int spfl_shape_utf8_to_visual(const char *utf8, uint32_t *vis, int cap)
                  ((uint32_t)(p[2] & 0x3F) << 6) | (p[3] & 0x3F);
             p += 4;
         } else { p++; continue; }
-        /* Strip Arabic harakat/tashkeel marks (0x064B..0x065F) for crisp rendering */
         if (cp >= 0x064B && cp <= 0x065F) continue;
         raw[rn++] = cp;
     }
@@ -357,7 +531,6 @@ static int spfl_shape_utf8_to_visual(const char *utf8, uint32_t *vis, int cap)
     int out_n = sn < cap ? sn : cap;
     for (int i = 0; i < out_n; i++) vis[i] = shaped[sn - 1 - i];
 
-    /* Keep embedded LTR words/numbers (FL 27, PES 2021, USB, 120 FPS, HDR) in LTR order */
     int i = 0;
     while (i < out_n) {
         if (spfl_is_ltr_tok(vis[i])) {
