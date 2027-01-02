@@ -1442,8 +1442,76 @@ static void overlay_link_dir(const char *src_dir, const char *dst_dir, int depth
     free(table);
 }
 
+/* Custom game path override via /data/spfl27/game_path.txt or game_path.ini (Issue #22).
+ * Supports either a plain single-line path (e.g. /mnt/ext0/MyGames/FL27)
+ * or key=value pairs: fl27_path=... / pes21_path=... / game_path=... */
+static int spfl_try_custom_game_path(int game, char *out, size_t out_size)
+{
+    static const char *const cfg_files[] = {
+        "/data/spfl27/game_path.txt",
+        "/data/spfl27/game_path.ini",
+        NULL
+    };
+    const char *want_exe = (game == GAME_PES21) ? "PES2021.exe" : "FL_2027.exe";
+    for (int f = 0; cfg_files[f]; f++) {
+        FILE *fp = fopen(cfg_files[f], "rb");
+        if (!fp) continue;
+        char line[SPFL_PATH];
+        while (fgets(line, sizeof(line), fp)) {
+            char *p = line;
+            while (*p == ' ' || *p == '\t') p++;
+            if (*p == '\0' || *p == '#' || *p == ';' || *p == '\r' || *p == '\n') continue;
+            size_t len = strlen(p);
+            while (len > 0 && (p[len - 1] == '\r' || p[len - 1] == '\n' ||
+                               p[len - 1] == ' '  || p[len - 1] == '\t')) p[--len] = 0;
+
+            const char *val = NULL;
+            char *eq = strchr(p, '=');
+            if (eq) {
+                *eq = 0;
+                char *k = p;
+                size_t kl = strlen(k);
+                while (kl > 0 && (k[kl - 1] == ' ' || k[kl - 1] == '\t')) k[--kl] = 0;
+                char *v = eq + 1;
+                while (*v == ' ' || *v == '\t') v++;
+                if (game == GAME_PES21) {
+                    if (strcasecmp(k, "pes21_path") == 0 || strcasecmp(k, "pes21") == 0) val = v;
+                } else {
+                    if (strcasecmp(k, "fl27_path") == 0 || strcasecmp(k, "fl27") == 0 ||
+                        strcasecmp(k, "game_path") == 0 || strcasecmp(k, "path") == 0) val = v;
+                }
+            } else if (p[0] == '/') {
+                val = p;
+            }
+            if (!val || !val[0]) continue;
+
+            char cand[SPFL_PATH];
+            if (val[0] == '"' || val[0] == '\'') val++;
+            snprintf(cand, sizeof(cand), "%s", val);
+            size_t cl = strlen(cand);
+            while (cl > 0 && (cand[cl - 1] == '"' || cand[cl - 1] == '\'' ||
+                              cand[cl - 1] == '/' || cand[cl - 1] == ' ')) cand[--cl] = 0;
+            if (cand[0] != '/') continue;
+
+            char exe[SPFL_PATH];
+            snprintf(exe, sizeof(exe), "%s/%s", cand, want_exe);
+            if (file_exists(exe)) {
+                snprintf(out, out_size, "%s", cand);
+                fclose(fp);
+                return 0;
+            }
+        }
+        fclose(fp);
+    }
+    return -1;
+}
+
 static int find_game_dir_for(int game, const char *app, char *out, size_t out_size)
 {
+    if (spfl_try_custom_game_path(game, out, out_size) == 0) {
+        return 0;
+    }
+
     if (game == GAME_PES21) {
         const char *candidates[] = {
             "/data/spfl27/game/eFootball PES 2021",
