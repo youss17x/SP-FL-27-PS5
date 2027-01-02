@@ -302,6 +302,7 @@ static int write_whole_file(const char *path, const void *data, size_t len)
 #include "spfl27_bridge.h"
 
 static int g_ps5_sys_lang = 1; /* SCE_SYSTEM_SERVICE_PARAM_ID_LANG */
+static int g_ui_lang = 0;      /* Active SpflConfig.language mirror for modals */
 #include "spfl_voice_ps5.h"
 
 /* ---- 2D Software Canvas (BGRX8 = 0xAARRGGBB little-endian) ---- */
@@ -537,11 +538,12 @@ static void font_load(SpflFont *f, const char *path, const char *app)
         f->ttf_data = NULL;
     }
     if (app && app[0]) {
-        static const char *const fb_rel[2] = {
+        static const char *const fb_rel[3] = {
+            "runtime/font_ar.ttf",
             "win/wine/share/wine/fonts/tahomabd.ttf",
             "win/wine/share/wine/fonts/DroidSansFallbackFull.ttf"
         };
-        for (int i = 0; i < 2 && !f->ar_loaded; i++) {
+        for (int i = 0; i < 3 && !f->ar_loaded; i++) {
             char fp[SPFL_PATH];
             snprintf(fp, sizeof(fp), "%s/%s", app, fb_rel[i]);
             f->ar_ttf_data = read_whole_file(fp, 16u << 20, &f->ar_ttf_len);
@@ -582,7 +584,8 @@ static float measure_text(const SpflFont *f, float px_height, const char *text)
     for (int i = 0; i < n; i++) {
         uint32_t cp = vis[i];
         const stbtt_fontinfo *fi = spfl_pick_font(f, cp);
-        float scale = stbtt_ScaleForPixelHeight(fi, px_height);
+        float eff_h = (fi == &f->ar_info && spfl_is_arabic_cp(cp)) ? (px_height * 1.12f) : px_height;
+        float scale = stbtt_ScaleForPixelHeight(fi, eff_h);
         if (prev && prev_fi == fi) w += (float)stbtt_GetCodepointKernAdvance(fi, prev, (int)cp) * scale;
         int adv = 0, lsb = 0;
         stbtt_GetCodepointHMetrics(fi, (int)cp, &adv, &lsb);
@@ -604,7 +607,8 @@ static void draw_text_pass(SpflCanvas *c, const SpflFont *f, float px_height, fl
     for (int i = 0; i < n; i++) {
         uint32_t cp = vis[i];
         const stbtt_fontinfo *fi = spfl_pick_font(f, cp);
-        float scale = stbtt_ScaleForPixelHeight(fi, px_height);
+        float eff_h = (fi == &f->ar_info && spfl_is_arabic_cp(cp)) ? (px_height * 1.12f) : px_height;
+        float scale = stbtt_ScaleForPixelHeight(fi, eff_h);
         if (prev && prev_fi == fi) xpos += (float)stbtt_GetCodepointKernAdvance(fi, prev, (int)cp) * scale;
         int adv = 0, lsb = 0, gw = 0, gh = 0, xoff = 0, yoff = 0;
         stbtt_GetCodepointHMetrics(fi, (int)cp, &adv, &lsb);
@@ -2582,8 +2586,12 @@ static void render_settings(SpflCanvas *c, const SpflFont *font, int tab, int ro
     draw_round_frame(c, hx, hy, hw, hh, 34.0f, 2.2f, th.accent_a, th.accent_b);
     draw_circle(c, hx + 36.0f, hy + hh * 0.5f, 7.5f, th.accent_a);
     draw_circle(c, hx + hw - 36.0f, hy + hh * 0.5f, 7.5f, th.accent_b);
-    draw_text(c, font, 30.0f, 960, (int)(hy + 44.0f), rgba(255, 255, 255, 255),
-              is_pes21 ? "eFOOTBALL PES 2021  •  SETTINGS" : "FOOTBALL LIFE 2027  •  SETTINGS", 1);
+    {
+        char set_hdr[128];
+        snprintf(set_hdr, sizeof(set_hdr), "%s  •  %s",
+                 is_pes21 ? "eFOOTBALL PES 2021" : "FOOTBALL LIFE 2027", L->settings);
+        draw_text(c, font, 30.0f, 960, (int)(hy + 44.0f), rgba(255, 255, 255, 255), set_hdr, 1);
+    }
 
     /* Sleek Tab Bar with L1 / R1 shoulder badges */
     float bar_x = 340.0f, ty = 138.0f, th_h = 58.0f;
@@ -2680,23 +2688,24 @@ static void render_settings(SpflCanvas *c, const SpflFont *font, int tab, int ro
         };
         const char *vals[ONL_ROW_COUNT];
         vals[ONL_ROW_ONLINE]      = cfg->online_mode == 2 ? (is_pes21 ? "Online (PESBUL)" : "PESBUL Online")
-                                  : (cfg->online_mode == 1 ? "NOBK Online" : "OFF (Fast Boot)");
+                                  : (cfg->online_mode == 1 ? "NOBK Online" : L->val_off_fast);
         vals[ONL_ROW_UDP_PORT]    = g_udp_port_labels[(cfg->udp_port_idx >= 0 && cfg->udp_port_idx < SPFL_UDP_PORT_COUNT)
                                                       ? cfg->udp_port_idx : 0];
         vals[ONL_ROW_VOICE]       = cfg->voice_chat == 2 ? "Friendly Rooms Only"
-                                  : (cfg->voice_chat == 1 ? "All Online Matches" : "OFF");
+                                  : (cfg->voice_chat == 1 ? "All Online Matches" : L->off_lbl);
         vals[ONL_ROW_VOICE_OUT]   = cfg->voice_output == 0 ? "DualSense Speaker"
                                   : (cfg->voice_output == 1 ? "Headset / PS5 Auto" : "TV / Main Audio");
         vals[ONL_ROW_VOICE_VOL]   = g_voice_vol_labels[(cfg->voice_volume >= 0 && cfg->voice_volume < 5) ? cfg->voice_volume : 2];
-        vals[ONL_ROW_SIDER]       = cfg->sider_on ? "ON (L3+R3 Menu)" : "OFF";
-        vals[ONL_ROW_OVERLAY]     = sider->loaded ? (sider->overlay ? "ON" : "OFF") : "No sider.ini";
-        vals[ONL_ROW_STADIUMS]    = sider->loaded ? (sider->stadiums ? "ON" : "OFF") : "No sider.ini";
-        vals[ONL_ROW_SCOREBOARDS] = sider->loaded ? (sider->scoreboards ? "ON" : "OFF") : "No sider.ini";
-        vals[ONL_ROW_KITS]        = sider->loaded ? (sider->kits ? "ON" : "OFF") : "No sider.ini";
-        vals[ONL_ROW_CAMERA]      = sider->loaded ? (sider->camera ? "ON" : "OFF") : "No sider.ini";
-        vals[ONL_ROW_CAM_PRESET]  = g_cam_preset_labels[(cfg->cam_preset >= 0 && cfg->cam_preset < SPFL_CAM_PRESET_COUNT)
+        vals[ONL_ROW_SIDER]       = cfg->sider_on ? "ON (L3+R3)" : L->off_lbl;
+        vals[ONL_ROW_OVERLAY]     = sider->loaded ? (sider->overlay ? L->on_lbl : L->off_lbl) : "No sider.ini";
+        vals[ONL_ROW_STADIUMS]    = sider->loaded ? (sider->stadiums ? L->on_lbl : L->off_lbl) : "No sider.ini";
+        vals[ONL_ROW_SCOREBOARDS] = sider->loaded ? (sider->scoreboards ? L->on_lbl : L->off_lbl) : "No sider.ini";
+        vals[ONL_ROW_KITS]        = sider->loaded ? (sider->kits ? L->on_lbl : L->off_lbl) : "No sider.ini";
+        vals[ONL_ROW_CAMERA]      = sider->loaded ? (sider->camera ? L->on_lbl : L->off_lbl) : "No sider.ini";
+        vals[ONL_ROW_CAM_PRESET]  = (cfg->cam_preset == 0) ? L->val_default
+                                  : g_cam_preset_labels[(cfg->cam_preset > 0 && cfg->cam_preset < SPFL_CAM_PRESET_COUNT)
                                                         ? cfg->cam_preset : 0];
-        vals[ONL_ROW_WEATHER]     = sider->loaded ? (sider->weather_nets ? "ON" : "OFF") : "No sider.ini";
+        vals[ONL_ROW_WEATHER]     = sider->loaded ? (sider->weather_nets ? L->on_lbl : L->off_lbl) : "No sider.ini";
 
         float ry = py + 12.0f, rh = 41.5f, gap = 4.0f;
         for (int i = 0; i < ONL_ROW_COUNT; i++) {
@@ -2727,30 +2736,29 @@ static void render_settings(SpflCanvas *c, const SpflFont *font, int tab, int ro
         draw_text(c, font, 21.5f, 960, (int)(py + 49.0f), th.hint_col, banner, 1);
 
         const char *actions[MOD_ROW_COUNT];
-        actions[MOD_ROW_PATCHES]     = is_pes21 ? "Install Patches / WEPES / Sider  (USB: PES21_PATCHES)"
-                                                : "Install Patches / WEPES / Sider  (USB: SPFL27_PATCHES)";
-        actions[MOD_ROW_OPTION_FILE] = "Quick Install Option File  (USB: EDIT00000000)";
-        actions[MOD_ROW_MOD_MANAGER] = "Sider Mod Manager  (Browse & Toggle CPK / Lua)";
-        actions[MOD_ROW_DPFILELIST]  = "Auto DpFileList.bin Generator  (Scan download/*.cpk)";
-        actions[MOD_ROW_STADIUM_CHK] = "Stadium Server Health Checker  (Verify Paths)";
-        actions[MOD_ROW_MOD_CHECK]   = "Mod Conflict & Sider Log Checker  (sider.ini + log)";
-        actions[MOD_ROW_GAMEPLAY]    = is_pes21 ? "Gameplay Switcher  (dt18_all.cpk: PES 21 / Custom)"
-                                                : "FL27 Switcher  (Gameplay / Theme / Lighting / Controls)";
+        actions[MOD_ROW_PATCHES]     = L->mod_patches;
+        actions[MOD_ROW_OPTION_FILE] = L->mod_optfile;
+        actions[MOD_ROW_MOD_MANAGER] = L->mod_manager;
+        actions[MOD_ROW_DPFILELIST]  = L->mod_dpfile;
+        actions[MOD_ROW_STADIUM_CHK] = L->mod_stadium_chk;
+        actions[MOD_ROW_MOD_CHECK]   = L->mod_conflict;
+        actions[MOD_ROW_GAMEPLAY]    = L->mod_switcher;
 
         float rh = 50.0f, gap = 7.0f;
-        draw_section_header(c, font, &th, px + 28.0f, py + 90.0f, pw - 56.0f, "USB INSTALLERS");
+        draw_section_header(c, font, &th, px + 28.0f, py + 90.0f, pw - 56.0f, L->sec_usb_inst);
         for (int i = 0; i < 2; i++) {
             float y = py + 100.0f + (float)i * (rh + gap);
-            const char *btn = (i == row) ? "[ X ] Run" : "Run";
+            char btn[48];
+            snprintf(btn, sizeof(btn), (i == row) ? "[ X ] %s" : "%s", L->btn_run);
             draw_setting_row(c, font, &th, px + 28.0f, y, pw - 56.0f, rh, i == row, actions[i], btn, 1);
         }
 
-        draw_section_header(c, font, &th, px + 28.0f, py + 242.0f, pw - 56.0f, "MODS & GAMEPLAY TOOLS");
+        draw_section_header(c, font, &th, px + 28.0f, py + 242.0f, pw - 56.0f, L->sec_mod_tools);
         for (int i = 2; i < MOD_ROW_COUNT; i++) {
             float y = py + 252.0f + (float)(i - 2) * (rh + gap);
-            const char *btn = (i == MOD_ROW_MOD_MANAGER || (!is_pes21 && i == MOD_ROW_GAMEPLAY))
-                ? ((i == row) ? "[ X ] Open" : "Open")
-                : ((i == row) ? "[ X ] Run" : "Run");
+            const char *lbl = (i == MOD_ROW_MOD_MANAGER || (!is_pes21 && i == MOD_ROW_GAMEPLAY)) ? L->btn_open : L->btn_run;
+            char btn[48];
+            snprintf(btn, sizeof(btn), (i == row) ? "[ X ] %s" : "%s", lbl);
             draw_setting_row(c, font, &th, px + 28.0f, y, pw - 56.0f, rh, i == row, actions[i], btn, 1);
         }
 
@@ -2842,7 +2850,7 @@ static void render_settings(SpflCanvas *c, const SpflFont *font, int tab, int ro
                          qr_sel == 0 ? th.accent_a : th.accent_b,
                          qr_sel == 0 ? th.accent_b : th.accent_a);
         draw_text(c, font, 24.0f, (int)(rx + rw * 0.5f), (int)(cy0 + 50.0f), rgba(255, 255, 255, 255),
-                  qr_sel == 0 ? "GITHUB ISSUES" : "SUPPORT ON KO-FI", 1);
+                  qr_sel == 0 ? L->about_issues : L->about_kofi, 1);
         {
             float box = 296.0f;
             float qx = rx + (rw - box) * 0.5f, qy = cy0 + 82.0f;
@@ -2867,7 +2875,7 @@ static void render_settings(SpflCanvas *c, const SpflFont *font, int tab, int ro
             }
         }
         draw_text(c, font, 21.0f, (int)(rx + rw * 0.5f), (int)(cy0 + 420.0f), rgba(224, 236, 248, 245),
-                  "Scan with your phone camera", 1);
+                  L->about_scan, 1);
         draw_text(c, font, 20.5f, (int)(rx + rw * 0.5f), (int)(cy0 + 458.0f), th.val_sel_col,
                   qr_sel == 0 ? "github.com/youss17x/SP-FL-27-PS5/issues" : "ko-fi.com/youss17x", 1);
         draw_text(c, font, 17.5f, (int)(rx + rw * 0.5f), (int)(cy0 + 492.0f), th.hint_col,
@@ -2913,38 +2921,36 @@ static void render_settings(SpflCanvas *c, const SpflFont *font, int tab, int ro
         else
             snprintf(bridge_lbl, sizeof(bridge_lbl), "Career & Save Web Bridge  (LAN :%d • Touchline / PC)", SPFL_BRIDGE_PORT);
 
-        actions[SYS_ROW_SNAPSHOTS]   = "Quick Save Snapshots  (3 SSD Slots • No USB)";
-        actions[SYS_ROW_BRIDGE]      = bridge_lbl;
-        actions[SYS_ROW_BACKUP]      = is_pes21 ? "Backup Saves to USB  (PES21_BACKUP)"
-                                                : "Backup Saves to USB  (SPFL27_BACKUP)";
-        actions[SYS_ROW_RESTORE]     = is_pes21 ? "Restore Saves from USB  (PES21_BACKUP)"
-                                                : "Restore Saves from USB  (SPFL27_BACKUP)";
-        actions[SYS_ROW_COPY_SSD]    = is_pes21 ? "Copy PES 2021 from USB to SSD  (Faster Boot)"
-                                                : "Copy FL 27 from USB to SSD  (Faster Boot)";
-        actions[SYS_ROW_CLEAR_CACHE] = "Clear Shader Cache  (RADV / DXVK / VKD3D)";
-        actions[SYS_ROW_PING_TEST]   = "Online Server & Ping Test  (PESBUL + NOBK + LAN IP)";
-        actions[SYS_ROW_VOICE_TEST]  = "Test Microphone  (DualSense / Headset)";
+        actions[SYS_ROW_SNAPSHOTS]   = L->sys_snapshots;
+        actions[SYS_ROW_BRIDGE]      = (spfl_bridge_is_running() && g_lan_ip[0] && strcmp(g_lan_ip, "Offline") != 0)
+                                       ? bridge_lbl : L->sys_bridge;
+        actions[SYS_ROW_BACKUP]      = L->sys_backup;
+        actions[SYS_ROW_RESTORE]     = L->sys_restore;
+        actions[SYS_ROW_COPY_SSD]    = L->sys_copy_ssd;
+        actions[SYS_ROW_CLEAR_CACHE] = L->sys_clear_cache;
+        actions[SYS_ROW_PING_TEST]   = L->sys_ping_test;
+        actions[SYS_ROW_VOICE_TEST]  = L->sys_voice_test;
 
         float rh = 47.0f, gap = 6.0f;
-        draw_section_header(c, font, &th, px + 28.0f, py + 88.0f, pw - 56.0f, "SAVE DATA");
+        draw_section_header(c, font, &th, px + 28.0f, py + 88.0f, pw - 56.0f, L->sec_savedata);
         for (int i = 0; i < 4; i++) {
             float y = py + 98.0f + (float)i * (rh + gap);
-            const char *btn;
+            char btn[48];
             if (i == SYS_ROW_SNAPSHOTS)
-                btn = (i == row) ? "[ X ] Open" : "Open";
+                snprintf(btn, sizeof(btn), (i == row) ? "[ X ] %s" : "%s", L->btn_open);
             else if (i == SYS_ROW_BRIDGE)
-                btn = spfl_bridge_is_running()
-                    ? ((i == row) ? "[ X ] ON (:8027)" : "ON (:8027)")
-                    : ((i == row) ? "[ X ] OFF" : "OFF");
+                snprintf(btn, sizeof(btn), (i == row) ? "[ X ] %s" : "%s",
+                         spfl_bridge_is_running() ? L->on_lbl : L->off_lbl);
             else
-                btn = (i == row) ? "[ X ] Run" : "Run";
+                snprintf(btn, sizeof(btn), (i == row) ? "[ X ] %s" : "%s", L->btn_run);
             draw_setting_row(c, font, &th, px + 28.0f, y, pw - 56.0f, rh, i == row, actions[i], btn, 1);
         }
 
-        draw_section_header(c, font, &th, px + 28.0f, py + 332.0f, pw - 56.0f, "STORAGE & DIAGNOSTICS");
+        draw_section_header(c, font, &th, px + 28.0f, py + 332.0f, pw - 56.0f, L->sec_storage);
         for (int i = 4; i < SYS_ROW_COUNT; i++) {
             float y = py + 342.0f + (float)(i - 4) * (rh + gap);
-            const char *btn = (i == row) ? "[ X ] Run" : "Run";
+            char btn[48];
+            snprintf(btn, sizeof(btn), (i == row) ? "[ X ] %s" : "%s", L->btn_run);
             draw_setting_row(c, font, &th, px + 28.0f, y, pw - 56.0f, rh, i == row, actions[i], btn, 1);
         }
 
@@ -2962,13 +2968,13 @@ static void render_settings(SpflCanvas *c, const SpflFont *font, int tab, int ro
         draw_round_frame(c, bx, by, bw, bh, 23.0f, 1.2f, rgba(255, 255, 255, 42), rgba(255, 255, 255, 42));
         draw_ps_pill(c, font, 466.0f, cy, "L1");
         draw_ps_pill(c, font, 510.0f, cy, "R1");
-        draw_text(c, font, 21.0f, 560, (int)(cy + 7.0f), tc, "Switch Tab", 0);
+        draw_text(c, font, 21.0f, 560, (int)(cy + 7.0f), tc, L->hint_switch_tab, 0);
         draw_ps_icon(c, 738.0f, cy, 4); /* D-Pad */
-        draw_text(c, font, 21.0f, 760, (int)(cy + 7.0f), tc, "Navigate", 0);
+        draw_text(c, font, 21.0f, 760, (int)(cy + 7.0f), tc, L->hint_nav, 0);
         draw_ps_icon(c, 926.0f, cy, 3); /* Cross */
-        draw_text(c, font, 21.0f, 948, (int)(cy + 7.0f), tc, "Select / Change", 0);
+        draw_text(c, font, 21.0f, 948, (int)(cy + 7.0f), tc, L->hint_select, 0);
         draw_ps_icon(c, 1200.0f, cy, 2); /* Circle */
-        draw_text(c, font, 21.0f, 1222, (int)(cy + 7.0f), tc, "Save & Back", 0);
+        draw_text(c, font, 21.0f, 1222, (int)(cy + 7.0f), tc, L->hint_save_back, 0);
     }
 }
 
@@ -3169,16 +3175,17 @@ static void run_fl27_switcher(uint32_t *pixels, const SpflFont *font, const char
                 : "FL27 SWITCHER  •  PS5 NATIVE  (Official FL27 Options)";
             draw_text(&c, font, 32.0f, 960, (int)(py + 56.0f), rgba(255, 255, 255, 255), hdr, 1);
 
-            static const char *const labels[9] = {
-                "Gameplay Engine  (Data/dt18_all.cpk)",
-                "Menu & Scoreboard Theme Color  (CPK + Lua)",
-                "Render Lighting Profile  (LUT)",
-                "Controller Button Icons  (HUD)",
-                "Classic Teams & Legends  (Career / Edit)",
-                "Lockdown Mode  (Empty Stadiums)",
-                "Replay Cutscenes  (Goals / Highlights)",
-                "Background Music  (BGM Pack)",
-                "Official Database  (Stock EDIT00000000)"
+            const SpflLang *L = spfl_lang_get(g_ui_lang, g_ps5_sys_lang);
+            const char *labels[9] = {
+                L->sw_gp,
+                L->sw_theme,
+                L->sw_lut,
+                L->sw_ctrl,
+                L->sw_classics,
+                L->sw_lockdown,
+                L->sw_replay,
+                L->sw_bgm,
+                L->sw_edit
             };
             const char *vals[9];
             vals[0] = k_sw_gp_labels[cur_sw.gameplay % 7];
@@ -3207,12 +3214,12 @@ static void run_fl27_switcher(uint32_t *pixels, const SpflFont *font, const char
                 float cy = py + ph - 43.0f;
                 draw_ps_icon(&c, 410.0f, cy, 4); /* D-Pad */
                 draw_ps_icon(&c, 444.0f, cy, 3); /* Cross */
-                draw_text(&c, font, 21.0f, 468, (int)(cy + 7.0f), th.hint_col, "Select / Change", 0);
+                draw_text(&c, font, 21.0f, 468, (int)(cy + 7.0f), th.hint_col, L->hint_select, 0);
                 draw_ps_icon(&c, 740.0f, cy, 0); /* Square */
-                draw_text(&c, font, 21.0f, 764, (int)(cy + 7.0f), th.hint_col, "Apply Now", 0);
+                draw_text(&c, font, 21.0f, 764, (int)(cy + 7.0f), th.hint_col, L->hint_apply, 0);
                 draw_ps_icon(&c, 1020.0f, cy, 2); /* Circle */
                 draw_text(&c, font, 21.0f, 1044, (int)(cy + 7.0f), th.hint_col,
-                          has_changes ? "Apply & Exit" : "Back", 0);
+                          has_changes ? L->hint_apply_exit : L->hint_back, 0);
             }
             present_frame(pixels);
             dirty = 0;
@@ -3609,6 +3616,7 @@ void spfl27_console_run(const char *root, const char *app, void (*play_fn)(const
         spfl_ds_set_triggers(g_pad.pad_handle, 0); /* Keep triggers OFF in launcher UI */
         spfl_ds_set_lightbar_theme(g_pad.pad_handle, active_game == GAME_PES21);
     }
+    g_ui_lang = cfgs[active_game].language;
     (void)sceSystemServiceParamGetInt(1, &g_ps5_sys_lang);
     snprintf(font_path, sizeof(font_path), "%s/runtime/font.ttf", app);
     font_load(&font, font_path, app);
@@ -3759,8 +3767,10 @@ void spfl27_console_run(const char *root, const char *app, void (*play_fn)(const
                 adjust_setting(cur_cfg, &sider, set_tab, set_row, +1, app, cur_game_dir);
                 if (set_tab == TAB_DISPLAY && set_row == GFX_ROW_BGM)
                     cfgs[1 - active_game].bgm_mode = cur_cfg->bgm_mode;
-                if (set_tab == TAB_DISPLAY && set_row == GFX_ROW_LANG)
+                if (set_tab == TAB_DISPLAY && set_row == GFX_ROW_LANG) {
                     cfgs[1 - active_game].language = cur_cfg->language;
+                    g_ui_lang = cur_cfg->language;
+                }
                 save_config_files(root, app, cur_cfg);
                 spfl_ds_sfx_play(SPFL_SFX_MOVE);
                 dirty = 1;
@@ -3768,8 +3778,10 @@ void spfl27_console_run(const char *root, const char *app, void (*play_fn)(const
                 adjust_setting(cur_cfg, &sider, set_tab, set_row, -1, app, cur_game_dir);
                 if (set_tab == TAB_DISPLAY && set_row == GFX_ROW_BGM)
                     cfgs[1 - active_game].bgm_mode = cur_cfg->bgm_mode;
-                if (set_tab == TAB_DISPLAY && set_row == GFX_ROW_LANG)
+                if (set_tab == TAB_DISPLAY && set_row == GFX_ROW_LANG) {
                     cfgs[1 - active_game].language = cur_cfg->language;
+                    g_ui_lang = cur_cfg->language;
+                }
                 save_config_files(root, app, cur_cfg);
                 spfl_ds_sfx_play(SPFL_SFX_MOVE);
                 dirty = 1;
