@@ -681,7 +681,6 @@ static DWORD WINAPI sider_loader_thread(LPVOID unused)
                     if (edge & BTN_A)          send_vkey('7');
                     if (edge & BTN_DPAD_UP)    send_vkey(VK_UP);
                     if (edge & BTN_DPAD_DOWN)  send_vkey(VK_DELETE);
-                    if (edge & BTN_START)      send_vkey(VK_RETURN);
 
                     /* Right Stick: 3 (Time), 4 (Weather), 5 (Effects), 6 (Home Kit / Season) */
                     if (rs_u && !prev_rs_u)    send_vkey('3');
