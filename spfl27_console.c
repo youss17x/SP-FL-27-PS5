@@ -96,6 +96,7 @@ typedef struct SpflConfig {
     int sider_on;     /* 1 = Built-in Sider + DualSense L3+R3, 0 = OFF */
     int bgm_mode;     /* 0 = ON, 1 = OFF */
     int quick_launch; /* 0 = OFF, 1 = ON (Skip menu; hold L1 on boot to open) */
+    int language;     /* 0 = Auto (PS5), 1 = EN, 2 = AR, 3 = FR, 4 = ES, 5 = PT, 6 = TR, 7 = IT, 8 = DE */
 } SpflConfig;
 
 static const char *const g_gfx_preset_labels[] = {
@@ -119,7 +120,8 @@ enum {
 };
 
 enum {
-    GFX_ROW_PRESET = 0,
+    GFX_ROW_LANG = 0,
+    GFX_ROW_PRESET,
     GFX_ROW_RES,
     GFX_ROW_FG,
     GFX_ROW_INGAME_FPS,
@@ -191,6 +193,10 @@ typedef struct SpflFont {
     size_t ttf_len;
     stbtt_fontinfo info;
     int loaded;
+    uint8_t *ar_ttf_data;
+    size_t ar_ttf_len;
+    stbtt_fontinfo ar_info;
+    int ar_loaded;
 } SpflFont;
 
 static PwVideoOutPs5 g_video;
@@ -290,9 +296,12 @@ static int write_whole_file(const char *path, const void *data, size_t len)
     return 0;
 }
 
+#include "spfl27_lang.h"
 #include "spfl27_tools.h"
 #include "spfl27_switcher.h"
 #include "spfl27_bridge.h"
+
+static int g_ps5_sys_lang = 1; /* SCE_SYSTEM_SERVICE_PARAM_ID_LANG */
 #include "spfl_voice_ps5.h"
 
 /* ---- 2D Software Canvas (BGRX8 = 0xAARRGGBB little-endian) ---- */
@@ -517,7 +526,7 @@ static void draw_line(SpflCanvas *c, float x1, float y1, float x2, float y2, flo
 }
 
 /* ---- TrueType Font Rendering (stb_truetype with subpixel + UTF-8 + crisp drop shadow) ---- */
-static void font_load(SpflFont *f, const char *path)
+static void font_load(SpflFont *f, const char *path, const char *app)
 {
     memset(f, 0, sizeof(*f));
     f->ttf_data = read_whole_file(path, 16u << 20, &f->ttf_len);
@@ -527,41 +536,59 @@ static void font_load(SpflFont *f, const char *path)
         free(f->ttf_data);
         f->ttf_data = NULL;
     }
+    if (app && app[0]) {
+        static const char *const fb_rel[2] = {
+            "win/wine/share/wine/fonts/tahomabd.ttf",
+            "win/wine/share/wine/fonts/DroidSansFallbackFull.ttf"
+        };
+        for (int i = 0; i < 2 && !f->ar_loaded; i++) {
+            char fp[SPFL_PATH];
+            snprintf(fp, sizeof(fp), "%s/%s", app, fb_rel[i]);
+            f->ar_ttf_data = read_whole_file(fp, 16u << 20, &f->ar_ttf_len);
+            if (f->ar_ttf_data && stbtt_InitFont(&f->ar_info, f->ar_ttf_data,
+                                                 stbtt_GetFontOffsetForIndex(f->ar_ttf_data, 0))) {
+                f->ar_loaded = 1;
+            } else {
+                free(f->ar_ttf_data);
+                f->ar_ttf_data = NULL;
+            }
+        }
+    }
 }
 
 static void font_free(SpflFont *f)
 {
     free(f->ttf_data);
+    free(f->ar_ttf_data);
     memset(f, 0, sizeof(*f));
 }
 
-static int next_utf8(const char **s)
+static const stbtt_fontinfo *spfl_pick_font(const SpflFont *f, uint32_t cp)
 {
-    const unsigned char *p = (const unsigned char *)*s;
-    if (!*p) return 0;
-    if (p[0] < 0x80) { *s += 1; return p[0]; }
-    if ((p[0] & 0xe0) == 0xc0 && p[1]) { *s += 2; return ((p[0] & 0x1f) << 6) | (p[1] & 0x3f); }
-    if ((p[0] & 0xf0) == 0xe0 && p[1] && p[2]) {
-        *s += 3;
-        return ((p[0] & 0x0f) << 12) | ((p[1] & 0x3f) << 6) | (p[2] & 0x3f);
+    if (f->ar_loaded && (spfl_is_arabic_cp(cp) || stbtt_FindGlyphIndex(&f->info, (int)cp) == 0)) {
+        if (stbtt_FindGlyphIndex(&f->ar_info, (int)cp) != 0) return &f->ar_info;
     }
-    *s += 1;
-    return p[0];
+    return &f->info;
 }
 
 static float measure_text(const SpflFont *f, float px_height, const char *text)
 {
     if (!f->loaded || !text) return 0.0f;
-    float scale = stbtt_ScaleForPixelHeight(&f->info, px_height);
+    uint32_t vis[256];
+    int n = spfl_shape_utf8_to_visual(text, vis, 256);
     float w = 0.0f;
-    const char *p = text;
-    int prev = 0, cp;
-    while ((cp = next_utf8(&p)) != 0) {
-        if (prev) w += (float)stbtt_GetCodepointKernAdvance(&f->info, prev, cp) * scale;
+    const stbtt_fontinfo *prev_fi = NULL;
+    int prev = 0;
+    for (int i = 0; i < n; i++) {
+        uint32_t cp = vis[i];
+        const stbtt_fontinfo *fi = spfl_pick_font(f, cp);
+        float scale = stbtt_ScaleForPixelHeight(fi, px_height);
+        if (prev && prev_fi == fi) w += (float)stbtt_GetCodepointKernAdvance(fi, prev, (int)cp) * scale;
         int adv = 0, lsb = 0;
-        stbtt_GetCodepointHMetrics(&f->info, cp, &adv, &lsb);
+        stbtt_GetCodepointHMetrics(fi, (int)cp, &adv, &lsb);
         w += (float)adv * scale;
-        prev = cp;
+        prev = (int)cp;
+        prev_fi = fi;
     }
     return w;
 }
@@ -569,17 +596,21 @@ static float measure_text(const SpflFont *f, float px_height, const char *text)
 static void draw_text_pass(SpflCanvas *c, const SpflFont *f, float px_height, float xpos, int baseline_y,
                            uint32_t col, const char *text)
 {
-    float scale = stbtt_ScaleForPixelHeight(&f->info, px_height);
+    uint32_t vis[256];
+    int n = spfl_shape_utf8_to_visual(text, vis, 256);
     int a_base = (int)((col >> 24) & 255);
-    const char *p = text;
-    int prev = 0, cp;
-    while ((cp = next_utf8(&p)) != 0) {
-        if (prev) xpos += (float)stbtt_GetCodepointKernAdvance(&f->info, prev, cp) * scale;
+    const stbtt_fontinfo *prev_fi = NULL;
+    int prev = 0;
+    for (int i = 0; i < n; i++) {
+        uint32_t cp = vis[i];
+        const stbtt_fontinfo *fi = spfl_pick_font(f, cp);
+        float scale = stbtt_ScaleForPixelHeight(fi, px_height);
+        if (prev && prev_fi == fi) xpos += (float)stbtt_GetCodepointKernAdvance(fi, prev, (int)cp) * scale;
         int adv = 0, lsb = 0, gw = 0, gh = 0, xoff = 0, yoff = 0;
-        stbtt_GetCodepointHMetrics(&f->info, cp, &adv, &lsb);
+        stbtt_GetCodepointHMetrics(fi, (int)cp, &adv, &lsb);
         float shift_x = xpos - floorf(xpos);
-        uint8_t *bmp = stbtt_GetCodepointBitmapSubpixel(&f->info, scale, scale, shift_x, 0.0f,
-                                                        cp, &gw, &gh, &xoff, &yoff);
+        uint8_t *bmp = stbtt_GetCodepointBitmapSubpixel(fi, scale, scale, shift_x, 0.0f,
+                                                        (int)cp, &gw, &gh, &xoff, &yoff);
         if (bmp) {
             int dx0 = (int)floorf(xpos) + xoff;
             int dy0 = baseline_y + yoff;
@@ -602,7 +633,8 @@ static void draw_text_pass(SpflCanvas *c, const SpflFont *f, float px_height, fl
             stbtt_FreeBitmap(bmp, NULL);
         }
         xpos += (float)adv * scale;
-        prev = cp;
+        prev = (int)cp;
+        prev_fi = fi;
     }
 }
 
@@ -1131,6 +1163,13 @@ static void load_saved_config(const char *root, int game, SpflConfig *cfg)
         else cfg->bgm_mode = 0;
         if (strstr(s, "quick_launch=0"))     cfg->quick_launch = 0;
         else if (strstr(s, "quick_launch=1")) cfg->quick_launch = 1;
+        {
+            const char *lp = strstr(s, "language=");
+            if (lp) {
+                int lv = atoi(lp + 9);
+                if (lv >= 0 && lv < SPFL_LANG_COUNT) cfg->language = lv;
+            }
+        }
         free(buf);
     }
 }
@@ -1141,16 +1180,16 @@ static void save_config_files(const char *root, const char *app, const SpflConfi
     int is_pes21 = (cfg->active_game == GAME_PES21);
     const SpflRes *res = &g_resolutions[(cfg->res_idx >= 0 && cfg->res_idx < SPFL_RES_COUNT)
                                         ? cfg->res_idx : SPFL_RES_DEFAULT];
-    char cfg_txt[640];
+    char cfg_txt[700];
     uint32_t udp_port = g_udp_ports[(cfg->udp_port_idx >= 0 && cfg->udp_port_idx < SPFL_UDP_PORT_COUNT)
                                     ? cfg->udp_port_idx : 0];
     snprintf(cfg_txt, sizeof(cfg_txt),
-             "frame_generation=%d\nwidth=%u\nheight=%u\nfps_hud=%d\naf16=%d\nonline_mode=%d\nudp_port=%u\nvoice_chat=%d\nvoice_output=%d\nvoice_volume=%d\nds_triggers=%d\nds_match_fx=%d\nds_night_mode=%d\ngfx_preset=%d\nshader_cache=%d\nweb_bridge=%d\ncam_preset=%d\nsider_on=%d\nbgm_mute=%d\nquick_launch=%d\n",
+             "frame_generation=%d\nwidth=%u\nheight=%u\nfps_hud=%d\naf16=%d\nonline_mode=%d\nudp_port=%u\nvoice_chat=%d\nvoice_output=%d\nvoice_volume=%d\nds_triggers=%d\nds_match_fx=%d\nds_night_mode=%d\ngfx_preset=%d\nshader_cache=%d\nweb_bridge=%d\ncam_preset=%d\nsider_on=%d\nbgm_mute=%d\nquick_launch=%d\nlanguage=%d\n",
              cfg->framegen ? 1 : 0, res->w, res->h,
              cfg->fps_hud, cfg->af16 ? 1 : 0,
              cfg->online_mode, udp_port, cfg->voice_chat, cfg->voice_output, cfg->voice_volume,
              cfg->ds_triggers, cfg->ds_match_fx, cfg->ds_night_mode, cfg->gfx_preset, cfg->shader_cache, cfg->web_bridge ? 1 : 0, cfg->cam_preset,
-             cfg->sider_on ? 1 : 0, cfg->bgm_mode ? 1 : 0, cfg->quick_launch ? 1 : 0);
+             cfg->sider_on ? 1 : 0, cfg->bgm_mode ? 1 : 0, cfg->quick_launch ? 1 : 0, cfg->language);
     mkdirs(root);
     snprintf(cfg_path, sizeof(cfg_path), "%s/%s", root, is_pes21 ? "settings_pes21.cfg" : "settings.cfg");
     (void)write_whole_file(cfg_path, cfg_txt, strlen(cfg_txt));
@@ -2321,6 +2360,7 @@ static void render_home(SpflCanvas *c, const SpflFont *font, int selected, const
         draw_text(c, font, 82.0f, 960, 268, rgba(255, 255, 255, 255), "FOOTBALL LIFE 2027", 1);
     }
 
+    const SpflLang *L = spfl_lang_get(cfg->language, g_ps5_sys_lang);
     char play_sub[128];
     const char *mode_txt = cfg->online_mode == 2 ? (is_pes21 ? "Online Mode" : "Online (PESBUL)")
                          : (cfg->online_mode == 1 ? (is_pes21 ? "Online Mode" : "Online (NOBK)")
@@ -2328,18 +2368,18 @@ static void render_home(SpflCanvas *c, const SpflFont *font, int selected, const
     if (found)
         snprintf(play_sub, sizeof(play_sub), "%s  •  %s", mode_txt, on_ssd ? "SSD" : "USB");
     else
-        snprintf(play_sub, sizeof(play_sub), "Not Installed  •  Connect USB");
+        snprintf(play_sub, sizeof(play_sub), "%s", L->not_installed);
 
     char set_sub[128];
     snprintf(set_sub, sizeof(set_sub), "%s  •  %s  •  HDR %s",
              res->short_label,
              cfg->framegen ? "120 FG" : (cfg->fps_ingame ? "60 FPS" : "30 FPS"),
-             cfg->hdr ? "ON" : "OFF");
+             cfg->hdr ? L->on_lbl : L->off_lbl);
 
     draw_card(c, font, 355.0f, 740.0f, 565.0f, 168.0f, selected == 0 && !busy, found,
-              is_pes21 ? "PLAY PES 2021" : "PLAY FL 27", play_sub, 1, is_pes21);
+              is_pes21 ? L->play_pes21 : L->play_fl27, play_sub, 1, is_pes21);
     draw_card(c, font, 1000.0f, 740.0f, 565.0f, 168.0f, selected == 1 && !busy, 1,
-              "SETTINGS", set_sub, 0, is_pes21);
+              L->settings, set_sub, 0, is_pes21);
 
     if ((status_msg && status_msg[0]) || !found) {
         draw_round_rect(c, 460.0f, 940.0f, 1000.0f, 54.0f, 16.0f, rgba(6, 14, 22, 224));
@@ -2394,9 +2434,9 @@ static void render_home(SpflCanvas *c, const SpflFont *font, int selected, const
         float div_x = sx + 42.0f + tw + 22.0f;
         draw_line(c, div_x, sy + 11.0f, div_x, sy + sh - 11.0f, 1.5f, rgba(255, 255, 255, 48));
         draw_ps_icon(c, div_x + 28.0f, cy, 1); /* Triangle */
-        draw_text(c, font, 20.0f, (int)(div_x + 48.0f), (int)(sy + 30.0f), rgba(225, 236, 246, 240), "Rescan", 0);
+        draw_text(c, font, 20.0f, (int)(div_x + 48.0f), (int)(sy + 30.0f), rgba(225, 236, 246, 240), L->rescan, 0);
         draw_ps_icon(c, div_x + 152.0f, cy, 2); /* Circle */
-        draw_text(c, font, 20.0f, (int)(div_x + 172.0f), (int)(sy + 30.0f), rgba(225, 236, 246, 240), "Exit", 0);
+        draw_text(c, font, 20.0f, (int)(div_x + 172.0f), (int)(sy + 30.0f), rgba(225, 236, 246, 240), L->exit_lbl, 0);
     }
 }
 
@@ -2519,12 +2559,13 @@ static void render_settings(SpflCanvas *c, const SpflFont *font, int tab, int ro
                             const SpflConfig *cfg, const SpflSiderState *sider,
                             const char *game_dir, const char *tool_msg)
 {
-    static const char *const tab_names[TAB_COUNT] = {
-        "DISPLAY & GFX",
-        "ONLINE & SIDER",
-        "MODS & PATCHES",
-        "SAVES & SYSTEM",
-        "ABOUT",
+    const SpflLang *L = spfl_lang_get(cfg->language, g_ps5_sys_lang);
+    const char *tab_names[TAB_COUNT] = {
+        L->tab_display,
+        L->tab_online,
+        L->tab_mods,
+        L->tab_system,
+        L->tab_about,
     };
     int is_pes21 = (cfg->active_game == GAME_PES21);
     SpflTheme th = spfl_get_theme(is_pes21);
@@ -2573,66 +2614,69 @@ static void render_settings(SpflCanvas *c, const SpflFont *font, int tab, int ro
     draw_round_frame(c, px, py, pw, ph, 24.0f, 2.2f, th.accent_a, th.accent_b);
 
     if (tab == TAB_DISPLAY) {
-        static const char *const names[GFX_ROW_COUNT] = {
-            "Quick Graphics Preset",
-            "Resolution",
-            "120 FPS Frame Generation",
-            "In-Game Frame Rate",
-            "Replays & Demo Frame Rate",
-            "HDR Output",
-            "VSync",
-            "FPS & Ping HUD",
-            "Anisotropic Filtering",
-            "RADV Shader Cache",
-            "Music",
-            "DualSense Adaptive Triggers",
-            "DualSense Match FX",
-            "DualSense Night Mode",
-            "Quick Launch (Skip Menu)",
+        const char *names[GFX_ROW_COUNT] = {
+            L->row_lang,
+            L->row_preset,
+            L->row_res,
+            L->row_fg,
+            L->row_ingame_fps,
+            L->row_replay_fps,
+            L->row_hdr,
+            L->row_vsync,
+            L->row_hud,
+            L->row_af16,
+            L->row_shader,
+            L->row_bgm,
+            L->row_triggers,
+            L->row_match_fx,
+            L->row_night,
+            L->row_quick,
         };
         const char *vals[GFX_ROW_COUNT];
+        vals[GFX_ROW_LANG]         = g_spfl_lang_names[(cfg->language >= 0 && cfg->language < SPFL_LANG_COUNT)
+                                                       ? cfg->language : 0];
         vals[GFX_ROW_PRESET]       = g_gfx_preset_labels[(cfg->gfx_preset >= 0 && cfg->gfx_preset < SPFL_GFX_PRESET_COUNT)
                                                          ? cfg->gfx_preset : 0];
         vals[GFX_ROW_RES]          = g_resolutions[cfg->res_idx].label;
-        vals[GFX_ROW_FG]           = cfg->framegen ? "ON  (120Hz)" : "OFF";
+        vals[GFX_ROW_FG]           = cfg->framegen ? "ON  (120Hz)" : L->off_lbl;
         vals[GFX_ROW_INGAME_FPS]   = cfg->fps_ingame ? "60 FPS" : "30 FPS";
         vals[GFX_ROW_REPLAY_FPS]   = cfg->fps_replay ? "60 FPS" : "30 FPS";
-        vals[GFX_ROW_HDR]          = cfg->hdr ? "ON" : "OFF";
-        vals[GFX_ROW_VSYNC]        = cfg->vsync == 0 ? "OFF" : (cfg->vsync == 2 ? "Enable 2" : "Enable 1");
+        vals[GFX_ROW_HDR]          = cfg->hdr ? L->on_lbl : L->off_lbl;
+        vals[GFX_ROW_VSYNC]        = cfg->vsync == 0 ? L->off_lbl : (cfg->vsync == 2 ? "Enable 2" : "Enable 1");
         vals[GFX_ROW_HUD]          = cfg->fps_hud == 1 ? "FPS + Ping"
                                    : (cfg->fps_hud == 2 ? "Ping Only"
-                                   : (cfg->fps_hud == 3 ? "FPS Only" : "OFF"));
+                                   : (cfg->fps_hud == 3 ? "FPS Only" : L->off_lbl));
         vals[GFX_ROW_AF16]         = cfg->af16 ? "16x (Crisp Pitch)" : "Auto";
         vals[GFX_ROW_SHADER_CACHE] = cfg->shader_cache == 2 ? "OFF (Fix Mod Textures)"
                                    : (cfg->shader_cache == 1 ? "Auto-Clear on Boot" : "ON (Default)");
-        vals[GFX_ROW_BGM]          = cfg->bgm_mode ? "OFF" : "ON";
+        vals[GFX_ROW_BGM]          = cfg->bgm_mode ? L->off_lbl : L->on_lbl;
         vals[GFX_ROW_TRIGGERS]     = cfg->ds_triggers == 2 ? "Strong (Pro)"
-                                   : (cfg->ds_triggers == 1 ? "Light (Sprint)" : "OFF");
-        vals[GFX_ROW_MATCH_FX]     = cfg->ds_match_fx == 2 ? "OFF"
+                                   : (cfg->ds_triggers == 1 ? "Light (Sprint)" : L->off_lbl);
+        vals[GFX_ROW_MATCH_FX]     = cfg->ds_match_fx == 2 ? L->off_lbl
                                    : (cfg->ds_match_fx == 1 ? "Light Bar Only" : "Full (Light+Whistle+FX)");
-        vals[GFX_ROW_NIGHT_MODE]   = cfg->ds_night_mode ? "ON (Dim + Quiet)" : "OFF";
-        vals[GFX_ROW_QUICK_LAUNCH] = cfg->quick_launch ? "ON (Hold L1)" : "OFF";
+        vals[GFX_ROW_NIGHT_MODE]   = cfg->ds_night_mode ? "ON (Dim + Quiet)" : L->off_lbl;
+        vals[GFX_ROW_QUICK_LAUNCH] = cfg->quick_launch ? "ON (Hold L1)" : L->off_lbl;
 
-        float ry = py + 14.0f, rh = 40.5f, gap = 4.0f;
+        float ry = py + 12.0f, rh = 38.0f, gap = 4.0f;
         for (int i = 0; i < GFX_ROW_COUNT; i++) {
             float y = ry + (float)i * (rh + gap);
             draw_setting_row(c, font, &th, px + 28.0f, y, pw - 56.0f, rh, i == row, names[i], vals[i], 0);
         }
     } else if (tab == TAB_ONLINE_SIDER) {
-        static const char *const names[ONL_ROW_COUNT] = {
-            "Online Mode",
-            "Online UDP Port (P2P)",
-            "Voice Chat",
-            "Voice Output",
-            "Voice Volume",
-            "Built-in Sider Loader",
-            "Sider Overlay Menu",
-            "Sider: Stadium Server",
-            "Sider: Scoreboards",
-            "Sider: Kits & Badges",
-            "Sider: Camera Mod",
-            "Pro Camera Preset",
-            "Sider: Weather & Nets",
+        const char *names[ONL_ROW_COUNT] = {
+            L->row_online,
+            L->row_udp,
+            L->row_voice,
+            L->row_voice_out,
+            L->row_voice_vol,
+            L->row_sider,
+            L->row_overlay,
+            L->row_stadiums,
+            L->row_scoreboards,
+            L->row_kits,
+            L->row_camera,
+            L->row_cam_preset,
+            L->row_weather,
         };
         const char *vals[ONL_ROW_COUNT];
         vals[ONL_ROW_ONLINE]      = cfg->online_mode == 2 ? (is_pes21 ? "Online (PESBUL)" : "PESBUL Online")
@@ -2963,6 +3007,9 @@ static void adjust_setting(SpflConfig *cfg, SpflSiderState *sider, int tab, int 
 {
     if (tab == TAB_DISPLAY) {
         switch (row) {
+        case GFX_ROW_LANG:
+            cfg->language = (cfg->language + dir + SPFL_LANG_COUNT) % SPFL_LANG_COUNT;
+            break;
         case GFX_ROW_PRESET:
             cfg->gfx_preset = (cfg->gfx_preset + dir + SPFL_GFX_PRESET_COUNT) % SPFL_GFX_PRESET_COUNT;
             if (cfg->gfx_preset == 1) {
@@ -3562,8 +3609,9 @@ void spfl27_console_run(const char *root, const char *app, void (*play_fn)(const
         spfl_ds_set_triggers(g_pad.pad_handle, 0); /* Keep triggers OFF in launcher UI */
         spfl_ds_set_lightbar_theme(g_pad.pad_handle, active_game == GAME_PES21);
     }
+    (void)sceSystemServiceParamGetInt(1, &g_ps5_sys_lang);
     snprintf(font_path, sizeof(font_path), "%s/runtime/font.ttf", app);
-    font_load(&font, font_path);
+    font_load(&font, font_path, app);
 
     pixels = mmap(NULL, frame_bytes, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANON, -1, 0);
     g_video_status = pw_videoout_ps5_open(&g_video);
@@ -3711,6 +3759,8 @@ void spfl27_console_run(const char *root, const char *app, void (*play_fn)(const
                 adjust_setting(cur_cfg, &sider, set_tab, set_row, +1, app, cur_game_dir);
                 if (set_tab == TAB_DISPLAY && set_row == GFX_ROW_BGM)
                     cfgs[1 - active_game].bgm_mode = cur_cfg->bgm_mode;
+                if (set_tab == TAB_DISPLAY && set_row == GFX_ROW_LANG)
+                    cfgs[1 - active_game].language = cur_cfg->language;
                 save_config_files(root, app, cur_cfg);
                 spfl_ds_sfx_play(SPFL_SFX_MOVE);
                 dirty = 1;
@@ -3718,6 +3768,8 @@ void spfl27_console_run(const char *root, const char *app, void (*play_fn)(const
                 adjust_setting(cur_cfg, &sider, set_tab, set_row, -1, app, cur_game_dir);
                 if (set_tab == TAB_DISPLAY && set_row == GFX_ROW_BGM)
                     cfgs[1 - active_game].bgm_mode = cur_cfg->bgm_mode;
+                if (set_tab == TAB_DISPLAY && set_row == GFX_ROW_LANG)
+                    cfgs[1 - active_game].language = cur_cfg->language;
                 save_config_files(root, app, cur_cfg);
                 spfl_ds_sfx_play(SPFL_SFX_MOVE);
                 dirty = 1;
