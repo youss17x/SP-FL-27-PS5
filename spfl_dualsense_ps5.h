@@ -381,8 +381,7 @@ static void *spfl_match_ds_thread(void *arg)
                     if (rgb != 0) md->team_rgb = rgb;
                     int full_fx = (md->match_fx == 0);
                     if (evt == 2) {
-                        /* GOAL! Celebratory Light Bar flash + double haptic pulse + stadium chime */
-                        if (full_fx && md->use_padspk_sfx) spfl_ds_sfx_play(SPFL_SFX_GOAL);
+                        /* GOAL! Celebratory Light Bar flash + double haptic pulse */
                         if (ph >= 0) {
                             for (int f = 0; f < 4 && !atomic_load(&md->stop); f++) {
                                 spfl_ds_set_lightbar(ph, (f & 1) ? 255 : 30, (f & 1) ? 215 : 245, (f & 1) ? 20 : 90);

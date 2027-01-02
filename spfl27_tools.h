@@ -800,10 +800,30 @@ static int spfl_auto_mount_livecpk(const char *game_dir)
             lua_added++;
         }
     }
+    /* Auto-enable Optimized Realism 3.5.4 (PS5 Edition) if installed from NextPort Store */
+    int need_luajit_ext = 0;
+    {
+        char or_lua[1280];
+        snprintf(or_lua, sizeof(or_lua), "%s/modules/OptimizedRealism/OptimizedRealism.lua", sdir);
+        struct stat or_st;
+        if (stat(or_lua, &or_st) == 0 && S_ISREG(or_st.st_mode)) {
+            if (!spfl_find_ci(buf, "OptimizedRealism.lua")) {
+                int w = snprintf(lua_block + lb_len, sizeof(lua_block) - lb_len,
+                                 "lua.module = \"OptimizedRealism\\OptimizedRealism.lua\"\r\n");
+                if (w > 0 && lb_len + (size_t)w < sizeof(lua_block)) {
+                    lb_len += (size_t)w;
+                    lua_added++;
+                }
+            }
+            if (!spfl_find_ci(buf, "luajit.ext.enabled = 1")) {
+                need_luajit_ext = 1;
+            }
+        }
+    }
     int need_gp_fix = !spfl_find_ci(buf, "gamepad.overlay.next-module");
-    if (added == 0 && lua_added == 0 && !need_gp_fix) { free(buf); return 0; }
+    if (added == 0 && lua_added == 0 && !need_gp_fix && !need_luajit_ext) { free(buf); return 0; }
 
-    size_t cap = sz + ab_len + lb_len + 160;
+    size_t cap = sz + ab_len + lb_len + 256;
     char *out = (char *)malloc(cap);
     if (!out) { free(buf); return 0; }
 
@@ -831,6 +851,11 @@ static int spfl_auto_mount_livecpk(const char *game_dir)
         if (olen > 0 && out[olen - 1] != '\n') { out[olen++] = '\r'; out[olen++] = '\n'; }
         memcpy(out + olen, lua_block, lb_len);
         olen += lb_len;
+    }
+    if (need_luajit_ext) {
+        const char *lj_fix = "\r\nluajit.ext.enabled = 1\r\n";
+        size_t ll = strlen(lj_fix);
+        if (olen + ll < cap) { memcpy(out + olen, lj_fix, ll); olen += ll; }
     }
     /* Disable Sider's default LT/RT (L2/R2) module-switch hijack so our PS5 DualSense
      * bridge has clean, conflict-free L1/R1 (modules) and L2/R2 (-/+ camera zoom). */

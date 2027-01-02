@@ -27,6 +27,7 @@
 #include <windows.h>
 #include <dwrite.h>
 #include "spfl_hud.h"
+#include "or_stage_runner.h"
 #include <wchar.h>
 
 static HMODULE g_real_version = NULL;
@@ -700,6 +701,7 @@ static DWORD WINAPI sider_loader_thread(LPVOID unused)
     HMODULE sider = LoadLibraryW(g_sider_path);
     if (!sider) return 0;
     hook_sider_dwrite(sider);
+    or_try_hook_optimized_realism();
     hook_game_xinput();
 
     /* Poll DualSense via XInput to toggle & navigate Sider overlay without a keyboard. */
@@ -715,6 +717,7 @@ static DWORD WINAPI sider_loader_thread(LPVOID unused)
     DWORD dl_next_ms = 0, dr_next_ms = 0;
 
     for (;;) {
+        if (!g_or_dll_hooked) or_try_hook_optimized_realism();
         if (!pXInputGetState) {
             hook_game_xinput();
             pXInputGetState = g_real_XInputGetState;
@@ -739,9 +742,14 @@ static DWORD WINAPI sider_loader_thread(LPVOID unused)
             BOOL voice_combo = (!overlay_open && !combo && ((cur & (BTN_LB | BTN_R3)) == (BTN_LB | BTN_R3)));
             BOOL mute_combo  = (!overlay_open && !combo && ((cur & (BTN_LB | BTN_L3)) == (BTN_LB | BTN_L3)));
             BOOL hud_combo   = (!overlay_open && !combo && ((cur & (BTN_RB | BTN_R3)) == (BTN_RB | BTN_R3)));
+            BOOL or_combo    = (g_or_dll_hooked && !overlay_open && !combo && ((cur & (BTN_RB | BTN_L3)) == (BTN_RB | BTN_L3)));
             static BOOL prev_voice_combo = FALSE;
             static BOOL prev_mute_combo  = FALSE;
             static BOOL prev_hud_combo   = FALSE;
+            static BOOL prev_or_combo    = FALSE;
+            static BOOL or_menu_open     = FALSE;
+            static BOOL prev_du = FALSE, prev_dd = FALSE;
+            static DWORD du_next_ms = 0, dd_next_ms = 0;
             if (voice_combo && !prev_voice_combo) {
                 spfl_hud_toggle_voice_room();
                 combo_used = TRUE;
@@ -754,17 +762,26 @@ static DWORD WINAPI sider_loader_thread(LPVOID unused)
                 spfl_hud_cycle_hud();
                 combo_used = TRUE;
             }
-            if (!overlay_open && !combo && (cur & BTN_LB)) {
+            if (or_combo && !prev_or_combo) {
+                or_menu_open = !or_menu_open;
+                InterlockedExchange(&g_overlay_open, (overlay_open || or_menu_open) ? 1 : 0);
+                send_vkey(VK_F1);
+                combo_used = TRUE;
+            }
+            if (!overlay_open && !or_menu_open && !combo && (cur & BTN_LB)) {
                 if (edge & BTN_DPAD_UP)   spfl_hud_adjust_voice_vol(+1);
                 if (edge & BTN_DPAD_DOWN) spfl_hud_adjust_voice_vol(-1);
             }
             prev_voice_combo = voice_combo;
             prev_mute_combo  = mute_combo;
             prev_hud_combo   = hud_combo;
+            prev_or_combo    = or_combo;
             BOOL l2 = (st.Gamepad.bLeftTrigger > 120);
             BOOL r2 = (st.Gamepad.bRightTrigger > 120);
             BOOL dl = ((cur & BTN_DPAD_LEFT) != 0)  || (st.Gamepad.sThumbLX < -20000);
             BOOL dr = ((cur & BTN_DPAD_RIGHT) != 0) || (st.Gamepad.sThumbLX >  20000);
+            BOOL du = ((cur & BTN_DPAD_UP) != 0)    || (st.Gamepad.sThumbLY >  20000);
+            BOOL dd = ((cur & BTN_DPAD_DOWN) != 0)  || (st.Gamepad.sThumbLY < -20000);
             BOOL rs_u = (st.Gamepad.sThumbRY >  20000);
             BOOL rs_d = (st.Gamepad.sThumbRY < -20000);
             BOOL rs_r = (st.Gamepad.sThumbRX >  20000);
@@ -772,11 +789,43 @@ static DWORD WINAPI sider_loader_thread(LPVOID unused)
             DWORD now = GetTickCount();
 
             if (combo && !prev_combo) {
+                if (or_menu_open) {
+                    or_menu_open = FALSE;
+                    send_vkey(VK_F1);
+                }
                 overlay_open = !overlay_open;
                 InterlockedExchange(&g_overlay_open, overlay_open ? 1 : 0);
                 if (!overlay_open) InterlockedExchange(&g_in_search_ui, 0);
                 combo_used = TRUE;
                 send_vkey(VK_SPACE);
+            } else if (or_menu_open && !overlay_open && !combo && !or_combo) {
+                /* DualSense controls for Optimized Realism F1 menu:
+                 * Uses W/S/A/D (non-extended keys, 100% reliable with GetAsyncKeyState),
+                 * Square = R (Reset), Circle or R1+L3 = F1 (Save & Close). */
+                if (du && (!prev_du || (LONG)(now - du_next_ms) >= 0)) {
+                    send_vkey('W');
+                    du_next_ms = now + (prev_du ? 120 : 280);
+                }
+                if (dd && (!prev_dd || (LONG)(now - dd_next_ms) >= 0)) {
+                    send_vkey('S');
+                    dd_next_ms = now + (prev_dd ? 120 : 280);
+                }
+                if (dl && (!prev_dl || (LONG)(now - dl_next_ms) >= 0)) {
+                    send_vkey('A');
+                    dl_next_ms = now + (prev_dl ? 120 : 280);
+                }
+                if (dr && (!prev_dr || (LONG)(now - dr_next_ms) >= 0)) {
+                    send_vkey('D');
+                    dr_next_ms = now + (prev_dr ? 120 : 280);
+                }
+                if (edge & BTN_X) {
+                    send_vkey('R');
+                }
+                if (edge & BTN_B) {
+                    or_menu_open = FALSE;
+                    InterlockedExchange(&g_overlay_open, 0);
+                    send_vkey(VK_F1);
+                }
             } else if (overlay_open && !combo) {
                 BOOL searching = (InterlockedCompareExchange(&g_in_search_ui, 0, 0) != 0);
 
@@ -842,6 +891,8 @@ static DWORD WINAPI sider_loader_thread(LPVOID unused)
             prev_r2 = r2;
             prev_dl = dl;
             prev_dr = dr;
+            prev_du = du;
+            prev_dd = dd;
             prev_rs_u = rs_u;
             prev_rs_d = rs_d;
             prev_rs_l = rs_l;
