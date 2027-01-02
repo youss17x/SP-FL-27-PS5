@@ -2368,7 +2368,7 @@ static void render_home(SpflCanvas *c, const SpflFont *font, int selected, const
     char play_sub[128];
     const char *mode_txt = cfg->online_mode == 2 ? (is_pes21 ? "Online Mode" : "Online (PESBUL)")
                          : (cfg->online_mode == 1 ? (is_pes21 ? "Online Mode" : "Online (NOBK)")
-                         : (cfg->sider_on ? "Kick Off  •  Sider ON" : "Kick Off  •  Fast Boot"));
+                         : (cfg->sider_on ? L->home_kickoff_sider : L->home_kickoff_fast));
     if (found)
         snprintf(play_sub, sizeof(play_sub), "%s  •  %s", mode_txt, on_ssd ? "SSD" : "USB");
     else
@@ -2643,7 +2643,8 @@ static void render_settings(SpflCanvas *c, const SpflFont *font, int tab, int ro
         const char *vals[GFX_ROW_COUNT];
         vals[GFX_ROW_LANG]         = g_spfl_lang_names[(cfg->language >= 0 && cfg->language < SPFL_LANG_COUNT)
                                                        ? cfg->language : 0];
-        vals[GFX_ROW_PRESET]       = g_gfx_preset_labels[(cfg->gfx_preset >= 0 && cfg->gfx_preset < SPFL_GFX_PRESET_COUNT)
+        vals[GFX_ROW_PRESET]       = (cfg->gfx_preset == 0) ? L->val_custom
+                                   : g_gfx_preset_labels[(cfg->gfx_preset > 0 && cfg->gfx_preset < SPFL_GFX_PRESET_COUNT)
                                                          ? cfg->gfx_preset : 0];
         vals[GFX_ROW_RES]          = g_resolutions[cfg->res_idx].label;
         vals[GFX_ROW_FG]           = cfg->framegen ? "ON  (120Hz)" : L->off_lbl;
@@ -2654,14 +2655,14 @@ static void render_settings(SpflCanvas *c, const SpflFont *font, int tab, int ro
         vals[GFX_ROW_HUD]          = cfg->fps_hud == 1 ? "FPS + Ping"
                                    : (cfg->fps_hud == 2 ? "Ping Only"
                                    : (cfg->fps_hud == 3 ? "FPS Only" : L->off_lbl));
-        vals[GFX_ROW_AF16]         = cfg->af16 ? "16x (Crisp Pitch)" : "Auto";
-        vals[GFX_ROW_SHADER_CACHE] = cfg->shader_cache == 2 ? "OFF (Fix Mod Textures)"
-                                   : (cfg->shader_cache == 1 ? "Auto-Clear on Boot" : "ON (Default)");
+        vals[GFX_ROW_AF16]         = cfg->af16 ? "16x" : L->val_auto;
+        vals[GFX_ROW_SHADER_CACHE] = cfg->shader_cache == 2 ? L->off_lbl
+                                   : (cfg->shader_cache == 1 ? L->val_auto_clear : L->val_on_default);
         vals[GFX_ROW_BGM]          = cfg->bgm_mode ? L->off_lbl : L->on_lbl;
         vals[GFX_ROW_TRIGGERS]     = cfg->ds_triggers == 2 ? "Strong (Pro)"
                                    : (cfg->ds_triggers == 1 ? "Light (Sprint)" : L->off_lbl);
         vals[GFX_ROW_MATCH_FX]     = cfg->ds_match_fx == 2 ? L->off_lbl
-                                   : (cfg->ds_match_fx == 1 ? "Light Bar Only" : "Full (Light+Whistle+FX)");
+                                   : (cfg->ds_match_fx == 1 ? L->val_light_bar : L->val_full_fx);
         vals[GFX_ROW_NIGHT_MODE]   = cfg->ds_night_mode ? "ON (Dim + Quiet)" : L->off_lbl;
         vals[GFX_ROW_QUICK_LAUNCH] = cfg->quick_launch ? "ON (Hold L1)" : L->off_lbl;
 
@@ -2691,10 +2692,10 @@ static void render_settings(SpflCanvas *c, const SpflFont *font, int tab, int ro
                                   : (cfg->online_mode == 1 ? "NOBK Online" : L->val_off_fast);
         vals[ONL_ROW_UDP_PORT]    = g_udp_port_labels[(cfg->udp_port_idx >= 0 && cfg->udp_port_idx < SPFL_UDP_PORT_COUNT)
                                                       ? cfg->udp_port_idx : 0];
-        vals[ONL_ROW_VOICE]       = cfg->voice_chat == 2 ? "Friendly Rooms Only"
-                                  : (cfg->voice_chat == 1 ? "All Online Matches" : L->off_lbl);
-        vals[ONL_ROW_VOICE_OUT]   = cfg->voice_output == 0 ? "DualSense Speaker"
-                                  : (cfg->voice_output == 1 ? "Headset / PS5 Auto" : "TV / Main Audio");
+        vals[ONL_ROW_VOICE]       = cfg->voice_chat == 2 ? L->val_friendly_only
+                                  : (cfg->voice_chat == 1 ? L->val_all_matches : L->off_lbl);
+        vals[ONL_ROW_VOICE_OUT]   = cfg->voice_output == 0 ? L->val_ds_speaker
+                                  : (cfg->voice_output == 1 ? L->val_headset : L->val_tv_audio);
         vals[ONL_ROW_VOICE_VOL]   = g_voice_vol_labels[(cfg->voice_volume >= 0 && cfg->voice_volume < 5) ? cfg->voice_volume : 2];
         vals[ONL_ROW_SIDER]       = cfg->sider_on ? "ON (L3+R3)" : L->off_lbl;
         vals[ONL_ROW_OVERLAY]     = sider->loaded ? (sider->overlay ? L->on_lbl : L->off_lbl) : "No sider.ini";
@@ -2802,46 +2803,34 @@ static void render_settings(SpflCanvas *c, const SpflFont *font, int tab, int ro
                          rgba(255, 255, 255, 36), rgba(255, 255, 255, 36));
         if (qr_sel == 0) {
             draw_text(c, font, 24.0f, (int)(dx0 + 28.0f), (int)(dy0 + 50.0f), rgba(255, 255, 255, 252),
-                      "Report Bugs & Port Issues", 0);
+                      L->about_bugs_hdr, 0);
             draw_text(c, font, 20.5f, (int)(dx0 + 28.0f), (int)(dy0 + 96.0f), rgba(212, 224, 236, 235),
-                      "Found a bug, crash, or mod/online problem in this PS5 port?", 0);
+                      L->about_bugs_l1, 0);
             draw_text(c, font, 20.5f, (int)(dx0 + 28.0f), (int)(dy0 + 128.0f), rgba(212, 224, 236, 235),
-                      "Scan the QR code on the right to open GitHub Issues.", 0);
+                      L->about_bugs_l2, 0);
             draw_round_rect(c, dx0 + 24.0f, dy0 + 162.0f, lw - 48.0f, 48.0f, 12.0f, th.banner_bg);
             draw_round_frame(c, dx0 + 24.0f, dy0 + 162.0f, lw - 48.0f, 48.0f, 12.0f, 1.3f, th.accent_a, th.accent_b);
             draw_text(c, font, 20.5f, (int)(dx0 + lw * 0.5f), (int)(dy0 + 193.0f), th.val_sel_col,
                       "github.com/youss17x/SP-FL-27-PS5/issues", 1);
-#ifdef SPFL_STANDALONE_FL27
             draw_text(c, font, 19.0f, (int)(dx0 + 28.0f), (int)(dy0 + 252.0f), th.hint_col,
-                      "Please include your PS5 firmware, Sider / Online mode,", 0);
+                      L->about_bugs_f1, 0);
             draw_text(c, font, 19.0f, (int)(dx0 + 28.0f), (int)(dy0 + 282.0f), th.hint_col,
-                      "and exact steps to reproduce.", 0);
-#else
-            draw_text(c, font, 19.0f, (int)(dx0 + 28.0f), (int)(dy0 + 252.0f), th.hint_col,
-                      "Please include your PS5 firmware, game (FL 27 / PES 21),", 0);
-            draw_text(c, font, 19.0f, (int)(dx0 + 28.0f), (int)(dy0 + 282.0f), th.hint_col,
-                      "Sider / Online mode & steps to reproduce.", 0);
-#endif
+                      L->about_bugs_f2, 0);
         } else {
             draw_text(c, font, 24.0f, (int)(dx0 + 28.0f), (int)(dy0 + 50.0f), rgba(255, 255, 255, 252),
-                      "Support Future PS5 Ports", 0);
-#ifdef SPFL_STANDALONE_FL27
+                      L->about_sup_hdr, 0);
             draw_text(c, font, 20.5f, (int)(dx0 + 28.0f), (int)(dy0 + 96.0f), rgba(212, 224, 236, 235),
-                      "Enjoying SP Football Life 27 on PlayStation 5?", 0);
-#else
-            draw_text(c, font, 20.5f, (int)(dx0 + 28.0f), (int)(dy0 + 96.0f), rgba(212, 224, 236, 235),
-                      "Enjoying Football Life 2027 & PES 2021 on PlayStation 5?", 0);
-#endif
+                      L->about_sup_l1, 0);
             draw_text(c, font, 20.5f, (int)(dx0 + 28.0f), (int)(dy0 + 128.0f), rgba(212, 224, 236, 235),
-                      "Scan the QR code on the right to support updates & new ports.", 0);
+                      L->about_sup_l2, 0);
             draw_round_rect(c, dx0 + 24.0f, dy0 + 162.0f, lw - 48.0f, 48.0f, 12.0f, th.banner_bg);
             draw_round_frame(c, dx0 + 24.0f, dy0 + 162.0f, lw - 48.0f, 48.0f, 12.0f, 1.3f, th.accent_b, th.accent_a);
             draw_text(c, font, 22.0f, (int)(dx0 + lw * 0.5f), (int)(dy0 + 193.0f), th.val_sel_col,
                       "ko-fi.com/youss17x", 1);
             draw_text(c, font, 19.5f, (int)(dx0 + 28.0f), (int)(dy0 + 252.0f), th.hint_col,
-                      "Every contribution helps keep PS5 ports free & maintained.", 0);
+                      L->about_sup_f1, 0);
             draw_text(c, font, 19.5f, (int)(dx0 + 28.0f), (int)(dy0 + 282.0f), th.hint_col,
-                      "Thank you for your support!", 0);
+                      L->about_sup_f2, 0);
         }
 
         /* Right Panel: Single Large Focused QR Code */
@@ -2879,7 +2868,7 @@ static void render_settings(SpflCanvas *c, const SpflFont *font, int tab, int ro
         draw_text(c, font, 20.5f, (int)(rx + rw * 0.5f), (int)(cy0 + 458.0f), th.val_sel_col,
                   qr_sel == 0 ? "github.com/youss17x/SP-FL-27-PS5/issues" : "ko-fi.com/youss17x", 1);
         draw_text(c, font, 17.5f, (int)(rx + rw * 0.5f), (int)(cy0 + 492.0f), th.hint_col,
-                  qr_sel == 0 ? "1 of 2  •  Use UP / DOWN to switch" : "2 of 2  •  Use UP / DOWN to switch", 1);
+                  qr_sel == 0 ? L->about_qr_hint1 : L->about_qr_hint2, 1);
     } else {
         /* System Health Check Banner (Game-Aware & Themed) */
         int has_game = game_dir[0] != 0;
@@ -3171,12 +3160,10 @@ static void run_fl27_switcher(uint32_t *pixels, const SpflFont *font, const char
             draw_round_rect(&c, px, py, pw, ph, 24.0f, th.panel_bg);
             draw_round_frame(&c, px, py, pw, ph, 24.0f, 2.2f, th.accent_a, th.accent_b);
 
-            const char *hdr = has_changes
-                ? "FL27 SWITCHER  •  PS5 NATIVE  (* Unsaved Changes)"
-                : "FL27 SWITCHER  •  PS5 NATIVE  (Official FL27 Options)";
+            const SpflLang *L = spfl_lang_get(g_ui_lang, g_ps5_sys_lang);
+            const char *hdr = has_changes ? L->sw_hdr_dirty : L->sw_hdr_clean;
             draw_text(&c, font, 32.0f, 960, (int)(py + 56.0f), rgba(255, 255, 255, 255), hdr, 1);
 
-            const SpflLang *L = spfl_lang_get(g_ui_lang, g_ps5_sys_lang);
             const char *labels[9] = {
                 L->sw_gp,
                 L->sw_theme,
@@ -3193,7 +3180,7 @@ static void run_fl27_switcher(uint32_t *pixels, const SpflFont *font, const char
             vals[1] = k_sw_theme_lbl[cur_sw.theme % 7];
             vals[2] = k_sw_lut_lbl[cur_sw.lighting % 3];
             vals[3] = k_sw_ctrl_lbl[cur_sw.controller % 4];
-            vals[4] = cur_sw.classics ? "ON (Unlocked)" : "OFF (Stock)";
+            vals[4] = cur_sw.classics ? L->val_unlocked : L->val_stock;
             vals[5] = cur_sw.lockdown ? L->on_lbl : L->off_lbl;
             vals[6] = cur_sw.replay ? L->on_lbl : L->off_lbl;
             vals[7] = cur_sw.bgm_avail ? k_sw_bgm_lbl[cur_sw.bgm % 9] : "Install via Add-ons";
@@ -3790,8 +3777,8 @@ void spfl27_console_run(const char *root, const char *app, void (*play_fn)(const
             } else if (pressed & back) {
                 save_config_files(root, app, cur_cfg);
                 in_settings = 0;
-                snprintf(status_msg, sizeof(status_msg), "%s settings saved",
-                         active_game == GAME_PES21 ? "PES 2021" : "FL 27");
+                snprintf(status_msg, sizeof(status_msg), "%s",
+                         spfl_lang_get(cur_cfg->language, g_ps5_sys_lang)->msg_settings_saved);
                 spfl_ds_sfx_play(SPFL_SFX_BACK);
                 dirty = 1;
             }

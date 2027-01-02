@@ -144,6 +144,38 @@ typedef struct SpflLang {
     const char *hint_page;
     const char *hint_toggle;
     const char *hint_done;
+
+    /* Remaining Values, Home & About Details */
+    const char *val_custom;
+    const char *val_auto;
+    const char *val_all_matches;
+    const char *val_friendly_only;
+    const char *val_ds_speaker;
+    const char *val_headset;
+    const char *val_tv_audio;
+    const char *val_on_default;
+    const char *val_auto_clear;
+    const char *val_full_fx;
+    const char *val_light_bar;
+    const char *val_unlocked;
+    const char *val_stock;
+    const char *home_kickoff_sider;
+    const char *home_kickoff_fast;
+    const char *msg_settings_saved;
+    const char *sw_hdr_clean;
+    const char *sw_hdr_dirty;
+    const char *about_bugs_hdr;
+    const char *about_bugs_l1;
+    const char *about_bugs_l2;
+    const char *about_bugs_f1;
+    const char *about_bugs_f2;
+    const char *about_sup_hdr;
+    const char *about_sup_l1;
+    const char *about_sup_l2;
+    const char *about_sup_f1;
+    const char *about_sup_f2;
+    const char *about_qr_hint1;
+    const char *about_qr_hint2;
 } SpflLang;
 
 static const SpflLang g_spfl_langs[8] = {
@@ -179,7 +211,24 @@ static const SpflLang g_spfl_langs[8] = {
         "Keep Current", "Restore v1.20", "Ready — choose any options below and press Apply.",
         "SIDER MOD MANAGER",
         "Switch Tab", "Navigate", "Select / Change", "Save & Back", "Apply Now", "Apply & Exit", "Back",
-        "Browse", "Page", "Toggle ON / OFF", "Done"
+        "Browse", "Page", "Toggle ON / OFF", "Done",
+        "Custom", "Auto", "All Online Matches", "Friendly Rooms Only",
+        "DualSense Speaker", "Headset / PS5 Auto", "TV / Main Audio",
+        "ON (Default)", "Auto-Clear on Boot", "Full (Light+Whistle+FX)", "Light Bar Only",
+        "ON (Unlocked)", "OFF (Stock)",
+        "Kick Off  •  Sider ON", "Kick Off  •  Fast Boot", "Settings saved",
+        "FL27 SWITCHER  •  PS5 NATIVE", "FL27 SWITCHER  •  (* Unsaved Changes)",
+        "Report Bugs & Port Issues",
+        "Found a bug, crash, or mod/online problem in this PS5 port?",
+        "Scan the QR code on the right to open GitHub Issues.",
+        "Please include your PS5 firmware, game (FL 27 / PES 21),",
+        "Sider / Online mode & steps to reproduce.",
+        "Support Future PS5 Ports",
+        "Enjoying Football Life 2027 & PES 2021 on PS5?",
+        "Scan the QR code on the right to support updates & new ports.",
+        "Every contribution helps keep PS5 ports free & maintained.",
+        "Thank you for your support!",
+        "1 / 2  •  UP / DOWN to switch", "2 / 2  •  UP / DOWN to switch"
     },
     /* 1: Arabic */
     {
@@ -213,7 +262,24 @@ static const SpflLang g_spfl_langs[8] = {
         "الإبقاء على الحالي", "استعادة v1.20", "جاهز — اختر الإعدادات المطلوبة ثم اضغط تطبيق الآن.",
         "مدير مودات Sider",
         "تبديل القسم", "تنقّل", "تغيير", "حفظ ورجوع", "تطبيق الآن", "تطبيق وخروج", "رجوع",
-        "تصفّح", "صفحة", "تشغيل / إيقاف", "تم"
+        "تصفّح", "صفحة", "تشغيل / إيقاف", "تم",
+        "مخصّص", "تلقائي", "كل مباريات الأونلاين", "الغرف الودية فقط",
+        "سماعة يد DualSense", "سماعة الرأس / تلقائي", "صوت التلفاز الرئيسي",
+        "تشغيل (افتراضي)", "مسح تلقائي عند التشغيل", "كامل (إضاءة + صافرة + مؤثرات)", "شريط الإضاءة فقط",
+        "تشغيل (مفتوحة)", "إيقاف (أصلية)",
+        "انطلاق  •  Sider مفعل", "انطلاق  •  تشغيل سريع", "تم حفظ الإعدادات",
+        "مبدّل FL27 Switcher  •  أصلي على PS5", "مبدّل FL27 Switcher  •  (* تغييرات غير محفوظة)",
+        "الإبلاغ عن الأعطال ومشاكل البورت",
+        "هل واجهت عطلاً أو مشكلة في المودات أو الأونلاين؟",
+        "امسح رمز QR على اليمين لفتح صفحة GitHub Issues.",
+        "يرجى ذكر إصدار PS5 واللعبة (FL 27 / PES 21)",
+        "ووضع Sider / الأونلاين وخطوات تكرار المشكلة.",
+        "ادعم بورتات PS5 القادمة",
+        "هل تستمتع بـ Football Life 2027 على PS5؟",
+        "امسح رمز QR على اليمين لدعم التحديثات والألعاب الجديدة.",
+        "كل مساهمة تساعد في استمرار البورتات مجانية ومحدّثة.",
+        "شكراً جزيلاً لدعمك!",
+        "1 / 2  •  أعلى / أسفل للتبديل", "2 / 2  •  أعلى / أسفل للتبديل"
     },
     /* 2: French */
     {
@@ -247,7 +313,24 @@ static const SpflLang g_spfl_langs[8] = {
         "Garder l'actuel", "Restaurer v1.20", "Prêt — choisissez vos options puis cliquez sur Appliquer.",
         "GESTIONNAIRE SIDER",
         "Onglet", "Naviguer", "Modifier", "Sauvegarder", "Appliquer", "Appliquer & Quitter", "Retour",
-        "Parcourir", "Page", "Activer / Désactiver", "Terminé"
+        "Parcourir", "Page", "Activer / Désactiver", "Terminé",
+        "Personnalisé", "Auto", "Tous les matchs en ligne", "Salles amicales",
+        "Haut-parleur DualSense", "Casque / PS5 Auto", "TV / Audio principal",
+        "OUI (Par défaut)", "Vider au démarrage", "Complet (Lumière+Sifflet+FX)", "Barre lumineuse seule",
+        "OUI (Débloqué)", "NON (Origine)",
+        "Coup d'envoi  •  Sider OUI", "Coup d'envoi  •  Rapide", "Paramètres enregistrés",
+        "FL27 SWITCHER  •  PS5 NATIF", "FL27 SWITCHER  •  (* Modifications non sauvées)",
+        "Signaler des bugs",
+        "Vous avez trouvé un bug, un crash ou un souci Sider/Online ?",
+        "Scannez le QR code à droite pour ouvrir GitHub Issues.",
+        "Indiquez votre firmware PS5, le jeu (FL 27 / PES 21),",
+        "le mode Sider / Online et les étapes du bug.",
+        "Soutenir les futurs ports PS5",
+        "Vous aimez Football Life 2027 & PES 2021 sur PS5 ?",
+        "Scannez le QR code à droite pour soutenir le projet.",
+        "Chaque contribution aide à garder ces ports gratuits.",
+        "Merci pour votre soutien !",
+        "1 / 2  •  HAUT / BAS pour changer", "2 / 2  •  HAUT / BAS pour changer"
     },
     /* 3: Spanish */
     {
@@ -281,7 +364,24 @@ static const SpflLang g_spfl_langs[8] = {
         "Mantener actual", "Restaurar v1.20", "Listo — elige tus opciones y pulsa Aplicar Ahora.",
         "GESTOR DE MODS SIDER",
         "Pestaña", "Navegar", "Cambiar", "Guardar y Salir", "Aplicar Ahora", "Aplicar y Salir", "Volver",
-        "Explorar", "Página", "Activar / Desactivar", "Listo"
+        "Explorar", "Página", "Activar / Desactivar", "Listo",
+        "Personalizado", "Auto", "Todos los partidos online", "Solo salas amistosas",
+        "Altavoz DualSense", "Auriculares / PS5 Auto", "TV / Audio principal",
+        "SÍ (Predeterminado)", "Limpiar al iniciar", "Completo (Luz+Silbato+FX)", "Solo barra de luz",
+        "SÍ (Desbloqueado)", "NO (Original)",
+        "Partido  •  Sider SÍ", "Partido  •  Inicio rápido", "Ajustes guardados",
+        "FL27 SWITCHER  •  PS5 NATIVO", "FL27 SWITCHER  •  (* Cambios sin guardar)",
+        "Reportar errores y problemas",
+        "¿Encontraste un bug, crash o fallo de mods/online?",
+        "Escanea el código QR a la derecha para abrir GitHub Issues.",
+        "Incluye tu firmware PS5, juego (FL 27 / PES 21),",
+        "modo Sider / Online y pasos para reproducirlo.",
+        "Apoyar futuros ports de PS5",
+        "¿Disfrutando de Football Life 2027 & PES 2021 en PS5?",
+        "Escanea el código QR para apoyar actualizaciones y ports.",
+        "Cada aporte ayuda a mantener estos ports gratuitos.",
+        "¡Gracias por tu apoyo!",
+        "1 / 2  •  ARRIBA / ABAJO para cambiar", "2 / 2  •  ARRIBA / ABAJO para cambiar"
     },
     /* 4: Portuguese */
     {
@@ -315,7 +415,24 @@ static const SpflLang g_spfl_langs[8] = {
         "Manter atual", "Restaurar v1.20", "Pronto — escolha as opções abaixo e clique em Aplicar.",
         "GERENCIADOR SIDER",
         "Aba", "Navegar", "Alterar", "Salvar e Voltar", "Aplicar Agora", "Aplicar e Sair", "Voltar",
-        "Navegar", "Página", "Ativar / Desativar", "Concluir"
+        "Navegar", "Página", "Ativar / Desativar", "Concluir",
+        "Personalizado", "Auto", "Todas as partidas online", "Apenas salas amistosas",
+        "Alto-falante DualSense", "Headset / PS5 Auto", "TV / Áudio principal",
+        "SIM (Padrão)", "Limpar ao iniciar", "Completo (Luz+Apito+FX)", "Apenas barra de luz",
+        "SIM (Desbloqueado)", "NÃO (Original)",
+        "Jogar  •  Sider SIM", "Jogar  •  Início rápido", "Configurações salvas",
+        "FL27 SWITCHER  •  PS5 NATIVO", "FL27 SWITCHER  •  (* Alterações não salvas)",
+        "Reportar bugs e problemas",
+        "Encontrou um bug, crash ou problema com mods/online?",
+        "Escaneie o QR code à direita para abrir o GitHub Issues.",
+        "Inclua seu firmware PS5, jogo (FL 27 / PES 21),",
+        "modo Sider / Online e passos para reproduzir.",
+        "Apoiar futuros ports de PS5",
+        "Curtindo Football Life 2027 & PES 2021 no PS5?",
+        "Escaneie o QR code à direita para apoiar novos ports.",
+        "Cada contribuição ajuda a manter os ports gratuitos.",
+        "Obrigado pelo seu apoio!",
+        "1 / 2  •  CIMA / BAIXO para alternar", "2 / 2  •  CIMA / BAIXO para alternar"
     },
     /* 5: Turkish */
     {
@@ -349,7 +466,24 @@ static const SpflLang g_spfl_langs[8] = {
         "Mevcut Kalsın", "v1.20 Geri Yükle", "Hazır — seçenekleri seçin ve Şimdi Uygula'ya basın.",
         "SİDER MOD YÖNETİCİSİ",
         "Sekme", "Gezin", "Değiştir", "Kaydet ve Çık", "Şimdi Uygula", "Uygula ve Çık", "Geri",
-        "Gezin", "Sayfa", "Aç / Kapat", "Tamam"
+        "Gezin", "Sayfa", "Aç / Kapat", "Tamam",
+        "Özel", "Otomatik", "Tüm Online Maçlar", "Sadece Dostluk Odaları",
+        "DualSense Hoparlörü", "Kulaklık / PS5 Oto", "TV / Ana Ses",
+        "AÇIK (Varsayılan)", "Açılışta Temizle", "Tam (Işık+Düdük+Efekt)", "Sadece Işık Çubuğu",
+        "AÇIK (Kilit Açık)", "KAPALI (Orijinal)",
+        "Başla  •  Sider AÇIK", "Başla  •  Hızlı Açılış", "Ayarlar kaydedildi",
+        "FL27 SWITCHER  •  PS5 YEREL", "FL27 SWITCHER  •  (* Kaydedilmemiş)",
+        "Hata ve Sorun Bildir",
+        "Bu PS5 portunda hata, çökme veya mod sorunu mu buldunuz?",
+        "GitHub Issues açmak için sağdaki QR kodu tarayın.",
+        "Lütfen PS5 sürümünüzü, oyunu (FL 27 / PES 21),",
+        "Sider / Online modunu ve adımları ekleyin.",
+        "Gelecek PS5 Portlarını Destekle",
+        "PS5'te Football Life 2027 & PES 2021 keyfini çıkarıyor musunuz?",
+        "Güncellemeleri desteklemek için sağdaki QR kodu tarayın.",
+        "Her destek PS5 portlarının ücretsiz kalmasını sağlar.",
+        "Desteğiniz için teşekkürler!",
+        "1 / 2  •  YUKARI / AŞAĞI ile değiştir", "2 / 2  •  YUKARI / AŞAĞI ile değiştir"
     },
     /* 6: Italian */
     {
@@ -383,7 +517,24 @@ static const SpflLang g_spfl_langs[8] = {
         "Mantieni attuale", "Ripristina v1.20", "Pronto — scegli le opzioni e premi Applica Ora.",
         "GESTORE MOD SIDER",
         "Scheda", "Naviga", "Cambia", "Salva ed Esci", "Applica Ora", "Applica ed Esci", "Indietro",
-        "Sfoglia", "Pagina", "Attiva / Disattiva", "Fatto"
+        "Sfoglia", "Pagina", "Attiva / Disattiva", "Fatto",
+        "Personalizzato", "Auto", "Tutte le partite online", "Solo stanze amichevoli",
+        "Altoparlante DualSense", "Cuffie / PS5 Auto", "TV / Audio principale",
+        "SÌ (Predefinito)", "Pulisci all'avvio", "Completo (Luce+Fischio+FX)", "Solo barra luminosa",
+        "SÌ (Sbloccato)", "NO (Originale)",
+        "Calcio d'inizio  •  Sider SÌ", "Calcio d'inizio  •  Rapido", "Impostazioni salvate",
+        "FL27 SWITCHER  •  PS5 NATIVO", "FL27 SWITCHER  •  (* Non salvato)",
+        "Segnala bug e problemi",
+        "Hai trovato un bug, crash o problema con mod/online?",
+        "Scansiona il QR code a destra per aprire GitHub Issues.",
+        "Indica firmware PS5, gioco (FL 27 / PES 21),",
+        "modalità Sider / Online e passaggi per riprodurlo.",
+        "Supporta i futuri port PS5",
+        "Ti piace Football Life 2027 & PES 2021 su PS5?",
+        "Scansiona il QR code a destra per supportare nuovi port.",
+        "Ogni contributo aiuta a mantenere i port gratuiti.",
+        "Grazie per il tuo supporto!",
+        "1 / 2  •  SU / GIÙ per cambiare", "2 / 2  •  SU / GIÙ per cambiare"
     },
     /* 7: German */
     {
@@ -417,7 +568,24 @@ static const SpflLang g_spfl_langs[8] = {
         "Beibehalten", "v1.20 wiederherstellen", "Bereit — Optionen wählen und Anwenden drücken.",
         "SIDER MOD-MANAGER",
         "Tab", "Navigieren", "Ändern", "Speichern", "Anwenden", "Anwenden & Zurück", "Zurück",
-        "Durchsuchen", "Seite", "EIN / AUS", "Fertig"
+        "Durchsuchen", "Seite", "EIN / AUS", "Fertig",
+        "Benutzerdefiniert", "Auto", "Alle Online-Spiele", "Nur Freundschaftsräume",
+        "DualSense-Lautsprecher", "Headset / PS5 Auto", "TV / Hauptaudio",
+        "EIN (Standard)", "Beim Start leeren", "Voll (Licht+Pfiff+FX)", "Nur Leuchtleiste",
+        "EIN (Freigeschaltet)", "AUS (Original)",
+        "Anstoß  •  Sider EIN", "Anstoß  •  Schnellstart", "Einstellungen gespeichert",
+        "FL27 SWITCHER  •  PS5 NATIV", "FL27 SWITCHER  •  (* Ungespeichert)",
+        "Fehler & Probleme melden",
+        "Einen Bug, Absturz oder Mod-/Online-Fehler gefunden?",
+        "Scanne den QR-Code rechts für GitHub Issues.",
+        "Bitte PS5-Firmware, Spiel (FL 27 / PES 21),",
+        "Sider-/Online-Modus & Schritte angeben.",
+        "Zukünftige PS5-Ports unterstützen",
+        "Gefällt dir Football Life 2027 & PES 2021 auf PS5?",
+        "Scanne den QR-Code rechts für Updates & neue Ports.",
+        "Jeder Beitrag hilft, diese PS5-Ports kostenlos zu halten.",
+        "Vielen Dank für deine Unterstützung!",
+        "1 / 2  •  HOCH / RUNTER zum Wechseln", "2 / 2  •  HOCH / RUNTER zum Wechseln"
     }
 };
 
