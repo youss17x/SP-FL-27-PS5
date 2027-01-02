@@ -3432,16 +3432,20 @@ static void run_snapshot_manager(uint32_t *pixels, const SpflFont *font, const c
             draw_round_rect(&c, px, py, pw, ph, 24.0f, th.panel_bg);
             draw_round_frame(&c, px, py, pw, ph, 24.0f, 2.2f, th.accent_a, th.accent_b);
 
-            draw_text(&c, font, 32.0f, 960, (int)(py + 60.0f), rgba(255, 255, 255, 255),
-                      is_pes21 ? "PES 2021  •  INTERNAL SSD SAVE SNAPSHOTS" : "FL 27  •  INTERNAL SSD SAVE SNAPSHOTS", 1);
+            const SpflLang *L = spfl_lang_get(g_ui_lang, g_ps5_sys_lang);
+            char shdr[160];
+            snprintf(shdr, sizeof(shdr), "%s  •  %s",
+                     is_pes21 ? "PES 2021" : "FL 27", L->snap_title);
+            draw_text(&c, font, 32.0f, 960, (int)(py + 60.0f), rgba(255, 255, 255, 255), shdr, 1);
 
             float ry = py + 110.0f, rh = 86.0f, gap = 16.0f;
             for (int i = 0; i < 3; i++) {
                 char name[160];
-                snprintf(name, sizeof(name), "Snapshot Slot %d   —   %s", i + 1, slot_info[i]);
+                snprintf(name, sizeof(name), "%s %d   —   %s", L->snap_slot, i + 1,
+                         slot_has[i] ? slot_info[i] : L->snap_empty);
                 draw_setting_row(&c, font, &th, px + 36.0f, ry + (float)i * (rh + gap),
                                  pw - 72.0f, rh, i == sel, name,
-                                 slot_has[i] ? "Saved" : "Empty", 1);
+                                 slot_has[i] ? L->snap_saved : L->snap_empty, 1);
             }
 
             if (sub_msg[0]) {
@@ -3452,13 +3456,13 @@ static void run_snapshot_manager(uint32_t *pixels, const SpflFont *font, const c
             {
                 float cy = py + ph - 45.0f;
                 draw_ps_icon(&c, 480.0f, cy, 4); /* D-Pad */
-                draw_text(&c, font, 21.0f, 502, (int)(cy + 7.0f), th.hint_col, "Choose Slot", 0);
+                draw_text(&c, font, 21.0f, 502, (int)(cy + 7.0f), th.hint_col, L->snap_choose, 0);
                 draw_ps_icon(&c, 718.0f, cy, 3); /* Cross */
-                draw_text(&c, font, 21.0f, 740, (int)(cy + 7.0f), th.hint_col, "Save Snapshot", 0);
+                draw_text(&c, font, 21.0f, 740, (int)(cy + 7.0f), th.hint_col, L->snap_save, 0);
                 draw_ps_icon(&c, 988.0f, cy, 1); /* Triangle */
-                draw_text(&c, font, 21.0f, 1010, (int)(cy + 7.0f), th.hint_col, "Restore Slot", 0);
+                draw_text(&c, font, 21.0f, 1010, (int)(cy + 7.0f), th.hint_col, L->snap_restore, 0);
                 draw_ps_icon(&c, 1236.0f, cy, 2); /* Circle */
-                draw_text(&c, font, 21.0f, 1258, (int)(cy + 7.0f), th.hint_col, "Back", 0);
+                draw_text(&c, font, 21.0f, 1258, (int)(cy + 7.0f), th.hint_col, L->hint_back, 0);
             }
             present_frame(pixels);
             dirty = 0;

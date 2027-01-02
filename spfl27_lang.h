@@ -176,6 +176,14 @@ typedef struct SpflLang {
     const char *about_sup_f2;
     const char *about_qr_hint1;
     const char *about_qr_hint2;
+    /* Save Snapshots Modal */
+    const char *snap_title;
+    const char *snap_slot;
+    const char *snap_saved;
+    const char *snap_empty;
+    const char *snap_choose;
+    const char *snap_save;
+    const char *snap_restore;
 } SpflLang;
 
 static const SpflLang g_spfl_langs[8] = {
@@ -228,7 +236,9 @@ static const SpflLang g_spfl_langs[8] = {
         "Scan the QR code on the right to support updates & new ports.",
         "Every contribution helps keep PS5 ports free & maintained.",
         "Thank you for your support!",
-        "1 / 2  •  UP / DOWN to switch", "2 / 2  •  UP / DOWN to switch"
+        "1 / 2  •  UP / DOWN to switch", "2 / 2  •  UP / DOWN to switch",
+        "INTERNAL SSD SAVE SNAPSHOTS", "Snapshot Slot", "Saved", "Empty",
+        "Choose Slot", "Save Snapshot", "Restore Slot"
     },
     /* 1: Arabic */
     {
@@ -279,7 +289,9 @@ static const SpflLang g_spfl_langs[8] = {
         "امسح رمز QR على اليمين لدعم التحديثات والألعاب الجديدة.",
         "كل مساهمة تساعد في استمرار البورتات مجانية ومحدّثة.",
         "شكراً جزيلاً لدعمك!",
-        "1 / 2  •  أعلى / أسفل للتبديل", "2 / 2  •  أعلى / أسفل للتبديل"
+        "1 / 2  •  أعلى / أسفل للتبديل", "2 / 2  •  أعلى / أسفل للتبديل",
+        "نقاط الحفظ السريعة على SSD", "خانة الحفظ", "محفوظ", "فارغ",
+        "اختر خانة", "حفظ نقطة", "استعادة"
     },
     /* 2: French */
     {
@@ -330,7 +342,9 @@ static const SpflLang g_spfl_langs[8] = {
         "Scannez le QR code à droite pour soutenir le projet.",
         "Chaque contribution aide à garder ces ports gratuits.",
         "Merci pour votre soutien !",
-        "1 / 2  •  HAUT / BAS pour changer", "2 / 2  •  HAUT / BAS pour changer"
+        "1 / 2  •  HAUT / BAS pour changer", "2 / 2  •  HAUT / BAS pour changer",
+        "SAUVEGARDES RAPIDES SSD", "Emplacement", "Sauvé", "Vide",
+        "Choisir", "Sauvegarder", "Restaurer"
     },
     /* 3: Spanish */
     {
@@ -381,7 +395,9 @@ static const SpflLang g_spfl_langs[8] = {
         "Escanea el código QR para apoyar actualizaciones y ports.",
         "Cada aporte ayuda a mantener estos ports gratuitos.",
         "¡Gracias por tu apoyo!",
-        "1 / 2  •  ARRIBA / ABAJO para cambiar", "2 / 2  •  ARRIBA / ABAJO para cambiar"
+        "1 / 2  •  ARRIBA / ABAJO para cambiar", "2 / 2  •  ARRIBA / ABAJO para cambiar",
+        "GUARDADOS RÁPIDOS SSD", "Ranura", "Guardado", "Vacío",
+        "Elegir", "Guardar", "Restaurar"
     },
     /* 4: Portuguese */
     {
@@ -432,7 +448,9 @@ static const SpflLang g_spfl_langs[8] = {
         "Escaneie o QR code à direita para apoiar novos ports.",
         "Cada contribuição ajuda a manter os ports gratuitos.",
         "Obrigado pelo seu apoio!",
-        "1 / 2  •  CIMA / BAIXO para alternar", "2 / 2  •  CIMA / BAIXO para alternar"
+        "1 / 2  •  CIMA / BAIXO para alternar", "2 / 2  •  CIMA / BAIXO para alternar",
+        "SNAPSHOTS RÁPIDOS NO SSD", "Slot", "Salvo", "Vazio",
+        "Escolher", "Salvar", "Restaurar"
     },
     /* 5: Turkish */
     {
@@ -483,7 +501,9 @@ static const SpflLang g_spfl_langs[8] = {
         "Güncellemeleri desteklemek için sağdaki QR kodu tarayın.",
         "Her destek PS5 portlarının ücretsiz kalmasını sağlar.",
         "Desteğiniz için teşekkürler!",
-        "1 / 2  •  YUKARI / AŞAĞI ile değiştir", "2 / 2  •  YUKARI / AŞAĞI ile değiştir"
+        "1 / 2  •  YUKARI / AŞAĞI ile değiştir", "2 / 2  •  YUKARI / AŞAĞI ile değiştir",
+        "DAHİLİ SSD KAYIT NOKTALARI", "Kayıt Slotu", "Kayıtlı", "Boş",
+        "Slot Seç", "Kaydet", "Geri Yükle"
     },
     /* 6: Italian */
     {
@@ -534,7 +554,9 @@ static const SpflLang g_spfl_langs[8] = {
         "Scansiona il QR code a destra per supportare nuovi port.",
         "Ogni contributo aiuta a mantenere i port gratuiti.",
         "Grazie per il tuo supporto!",
-        "1 / 2  •  SU / GIÙ per cambiare", "2 / 2  •  SU / GIÙ per cambiare"
+        "1 / 2  •  SU / GIÙ per cambiare", "2 / 2  •  SU / GIÙ per cambiare",
+        "SALVATAGGI RAPIDI SSD", "Slot", "Salvato", "Vuoto",
+        "Scegli Slot", "Salva", "Ripristina"
     },
     /* 7: German */
     {
@@ -585,7 +607,9 @@ static const SpflLang g_spfl_langs[8] = {
         "Scanne den QR-Code rechts für Updates & neue Ports.",
         "Jeder Beitrag hilft, diese PS5-Ports kostenlos zu halten.",
         "Vielen Dank für deine Unterstützung!",
-        "1 / 2  •  HOCH / RUNTER zum Wechseln", "2 / 2  •  HOCH / RUNTER zum Wechseln"
+        "1 / 2  •  HOCH / RUNTER zum Wechseln", "2 / 2  •  HOCH / RUNTER zum Wechseln",
+        "INTERNE SSD-SNAPSHOTS", "Slot", "Gespeichert", "Leer",
+        "Slot wählen", "Speichern", "Wiederherstellen"
     }
 };
 
