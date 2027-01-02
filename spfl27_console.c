@@ -2789,11 +2789,11 @@ static void render_settings(SpflCanvas *c, const SpflFont *font, int tab, int ro
         float lx = px + 28.0f, lw = 620.0f, cy0 = py + 164.0f, ch = 516.0f;
         float rx = lx + lw + 24.0f, rw = pw - 56.0f - lw - 24.0f;
 
-        draw_section_header(c, font, &th, lx, cy0 + 8.0f, lw, "SELECT QR CODE");
+        draw_section_header(c, font, &th, lx, cy0 + 8.0f, lw, L->about_select_qr);
         draw_setting_row(c, font, &th, lx, cy0 + 24.0f, lw, 64.0f, qr_sel == 0,
-                         "Report Issues on GitHub", NULL, 1);
+                         L->about_report_row, NULL, 1);
         draw_setting_row(c, font, &th, lx, cy0 + 98.0f, lw, 64.0f, qr_sel == 1,
-                         "Support the Developer (Ko-fi)", NULL, 1);
+                         L->about_support_row, NULL, 1);
 
         /* Context Details Card for Selected QR */
         float dx0 = lx, dy0 = cy0 + 182.0f, dh = ch - 182.0f;
@@ -3155,7 +3155,8 @@ static void run_fl27_switcher(uint32_t *pixels, const SpflFont *font, const char
                         ? g_pad.core.previous_buttons : 0;
     SpflTheme th = spfl_get_theme(active_game == GAME_PES21);
     int dirty = 1;
-    char status_line[160] = "Ready — choose any options below and apply to update CPK & Lua files.";
+    char status_line[160];
+    snprintf(status_line, sizeof(status_line), "%s", spfl_lang_get(g_ui_lang, g_ps5_sys_lang)->sw_ready);
 
     for (;;) {
         int has_changes = (memcmp(&orig, &cur_sw, sizeof(orig)) != 0) || restore_edit;
@@ -3193,10 +3194,10 @@ static void run_fl27_switcher(uint32_t *pixels, const SpflFont *font, const char
             vals[2] = k_sw_lut_lbl[cur_sw.lighting % 3];
             vals[3] = k_sw_ctrl_lbl[cur_sw.controller % 4];
             vals[4] = cur_sw.classics ? "ON (Unlocked)" : "OFF (Stock)";
-            vals[5] = cur_sw.lockdown ? "ON" : "OFF";
-            vals[6] = cur_sw.replay ? "ON" : "OFF";
+            vals[5] = cur_sw.lockdown ? L->on_lbl : L->off_lbl;
+            vals[6] = cur_sw.replay ? L->on_lbl : L->off_lbl;
             vals[7] = cur_sw.bgm_avail ? k_sw_bgm_lbl[cur_sw.bgm % 9] : "Install via Add-ons";
-            vals[8] = restore_edit ? "Restore v1.20" : "Keep Current";
+            vals[8] = restore_edit ? L->sw_restore_v120 : L->sw_keep_cur;
 
             float ry = py + 88.0f, rh = 58.0f, gap = 8.0f;
             for (int i = 0; i < nrows; i++) {
@@ -3327,11 +3328,12 @@ static void run_sider_mod_manager(uint32_t *pixels, const SpflFont *font, int ac
             draw_round_rect(&c, px, py, pw, ph, 24.0f, th.panel_bg);
             draw_round_frame(&c, px, py, pw, ph, 24.0f, 2.2f, th.accent_a, th.accent_b);
 
-            char hdr[128];
+            const SpflLang *L = spfl_lang_get(g_ui_lang, g_ps5_sys_lang);
+            char hdr[160];
             int on_cnt = 0;
             for (int i = 0; i < ml.count; i++) if (ml.items[i].enabled) on_cnt++;
-            snprintf(hdr, sizeof(hdr), "SIDER MOD MANAGER  •  %d / %d Active  (%d/%d)",
-                     on_cnt, ml.count, sel + 1, ml.count);
+            snprintf(hdr, sizeof(hdr), "%s  •  %d / %d  (%d/%d)",
+                     L->sider_mgr_title, on_cnt, ml.count, sel + 1, ml.count);
             draw_text(&c, font, 32.0f, 960, (int)(py + 56.0f), rgba(255, 255, 255, 255), hdr, 1);
 
             float ry = py + 90.0f, rh = 58.0f, gap = 8.0f;
@@ -3341,7 +3343,7 @@ static void run_sider_mod_manager(uint32_t *pixels, const SpflFont *font, int ac
                 int slot = i - scroll;
                 float y = ry + (float)slot * (rh + gap);
                 draw_setting_row(&c, font, &th, px + 32.0f, y, pw - 64.0f, rh, i == sel,
-                                 ml.items[i].label, ml.items[i].enabled ? "ON" : "OFF", 1);
+                                 ml.items[i].label, ml.items[i].enabled ? L->on_lbl : L->off_lbl, 1);
             }
 
             draw_round_rect(&c, px + 32.0f, py + ph - 66.0f, pw - 64.0f, 46.0f, 14.0f, th.banner_bg);
@@ -3349,14 +3351,14 @@ static void run_sider_mod_manager(uint32_t *pixels, const SpflFont *font, int ac
             {
                 float cy = py + ph - 43.0f;
                 draw_ps_icon(&c, 460.0f, cy, 4); /* D-Pad */
-                draw_text(&c, font, 21.0f, 482, (int)(cy + 7.0f), th.hint_col, "Browse", 0);
+                draw_text(&c, font, 21.0f, 482, (int)(cy + 7.0f), th.hint_col, L->hint_browse, 0);
                 draw_ps_pill(&c, font, 632.0f, cy, "L1");
                 draw_ps_pill(&c, font, 676.0f, cy, "R1");
-                draw_text(&c, font, 21.0f, 726, (int)(cy + 7.0f), th.hint_col, "Page", 0);
+                draw_text(&c, font, 21.0f, 726, (int)(cy + 7.0f), th.hint_col, L->hint_page, 0);
                 draw_ps_icon(&c, 868.0f, cy, 3); /* Cross */
-                draw_text(&c, font, 21.0f, 890, (int)(cy + 7.0f), th.hint_col, "Toggle ON / OFF", 0);
+                draw_text(&c, font, 21.0f, 890, (int)(cy + 7.0f), th.hint_col, L->hint_toggle, 0);
                 draw_ps_icon(&c, 1170.0f, cy, 2); /* Circle */
-                draw_text(&c, font, 21.0f, 1192, (int)(cy + 7.0f), th.hint_col, "Done", 0);
+                draw_text(&c, font, 21.0f, 1192, (int)(cy + 7.0f), th.hint_col, L->hint_done, 0);
             }
             present_frame(pixels);
             dirty = 0;

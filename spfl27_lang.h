@@ -113,8 +113,11 @@ typedef struct SpflLang {
     const char *about_issues;
     const char *about_kofi;
     const char *about_scan;
+    const char *about_select_qr;
+    const char *about_report_row;
+    const char *about_support_row;
 
-    /* FL27 Switcher Rows */
+    /* FL27 Switcher & Sider Mod Manager */
     const char *sw_gp;
     const char *sw_theme;
     const char *sw_lut;
@@ -124,6 +127,10 @@ typedef struct SpflLang {
     const char *sw_replay;
     const char *sw_bgm;
     const char *sw_edit;
+    const char *sw_keep_cur;
+    const char *sw_restore_v120;
+    const char *sw_ready;
+    const char *sider_mgr_title;
 
     /* Footer Hints */
     const char *hint_switch_tab;
@@ -133,6 +140,10 @@ typedef struct SpflLang {
     const char *hint_apply;
     const char *hint_apply_exit;
     const char *hint_back;
+    const char *hint_browse;
+    const char *hint_page;
+    const char *hint_toggle;
+    const char *hint_done;
 } SpflLang;
 
 static const SpflLang g_spfl_langs[8] = {
@@ -159,12 +170,16 @@ static const SpflLang g_spfl_langs[8] = {
         "Copy Game from USB to SSD (Faster Boot)", "Clear Shader Cache (RADV / DXVK / VKD3D)",
         "Online Server & Ping Test", "Test Microphone (DualSense / Headset)",
         "GITHUB ISSUES", "SUPPORT ON KO-FI", "Scan with your phone camera",
+        "SELECT QR CODE", "Report Issues on GitHub", "Support the Developer (Ko-fi)",
         "Gameplay Engine (Data/dt18_all.cpk)", "Menu & Scoreboard Theme Color",
         "Render Lighting Profile (LUT)", "Controller Button Icons (HUD)",
         "Classic Teams & Legends", "Lockdown Mode (Empty Stadiums)",
         "Replay Cutscenes (Goals / Highlights)", "Background Music (BGM Pack)",
         "Official Database (Stock EDIT00000000)",
-        "Switch Tab", "Navigate", "Select / Change", "Save & Back", "Apply Now", "Apply & Exit", "Back"
+        "Keep Current", "Restore v1.20", "Ready — choose any options below and press Apply.",
+        "SIDER MOD MANAGER",
+        "Switch Tab", "Navigate", "Select / Change", "Save & Back", "Apply Now", "Apply & Exit", "Back",
+        "Browse", "Page", "Toggle ON / OFF", "Done"
     },
     /* 1: Arabic */
     {
@@ -189,12 +204,16 @@ static const SpflLang g_spfl_langs[8] = {
         "نسخ اللعبة من USB إلى SSD (أسرع)", "مسح ذاكرة الشيدر (RADV / DXVK)",
         "اختبار سيرفر الأونلاين والـ Ping", "اختبار الميكروفون (DualSense / سماعة)",
         "مشاكل GitHub", "الدعم على Ko-fi", "امسح الرمز بكاميرا هاتفك",
+        "اختر رمز QR", "الإبلاغ عن مشكلة في GitHub", "دعم المطور على Ko-fi",
         "محرك اللعب (dt18_all.cpk)", "لون الثيم ولوحة النتائج",
         "إضاءة الملعب (LUT)", "أيقونات أزرار اليد (HUD)",
         "الفرق الكلاسيكية والأساطير", "وضع الإغلاق (ملاعب فارغة)",
         "لقطات الإعادة والأهداف", "موسيقى الخلفية (حزمة BGM)",
         "قاعدة البيانات الأصلية (EDIT00000000)",
-        "تبديل القسم", "تنقّل", "تغيير", "حفظ ورجوع", "تطبيق الآن", "تطبيق وخروج", "رجوع"
+        "الإبقاء على الحالي", "استعادة v1.20", "جاهز — اختر الإعدادات المطلوبة ثم اضغط تطبيق الآن.",
+        "مدير مودات Sider",
+        "تبديل القسم", "تنقّل", "تغيير", "حفظ ورجوع", "تطبيق الآن", "تطبيق وخروج", "رجوع",
+        "تصفّح", "صفحة", "تشغيل / إيقاف", "تم"
     },
     /* 2: French */
     {
@@ -219,12 +238,16 @@ static const SpflLang g_spfl_langs[8] = {
         "Copier le Jeu USB vers SSD (Plus rapide)", "Vider le Cache Shader (RADV / DXVK)",
         "Test Serveur En Ligne & Ping", "Tester le Microphone (DualSense / Casque)",
         "ISSUES GITHUB", "SOUTENIR SUR KO-FI", "Scannez avec votre téléphone",
+        "CHOISIR CODE QR", "Signaler un bug sur GitHub", "Soutenir le développeur (Ko-fi)",
         "Moteur Gameplay (dt18_all.cpk)", "Couleur Thème & Tableau",
         "Profil d'Éclairage (LUT)", "Icônes Manette (HUD)",
         "Équipes Classiques & Légendes", "Mode Huis Clos (Stades Vides)",
         "Ralentis & Cinématiques", "Musique de Fond (Pack BGM)",
         "Base Officielle (EDIT00000000)",
-        "Onglet", "Naviguer", "Modifier", "Sauvegarder", "Appliquer", "Appliquer & Quitter", "Retour"
+        "Garder l'actuel", "Restaurer v1.20", "Prêt — choisissez vos options puis cliquez sur Appliquer.",
+        "GESTIONNAIRE SIDER",
+        "Onglet", "Naviguer", "Modifier", "Sauvegarder", "Appliquer", "Appliquer & Quitter", "Retour",
+        "Parcourir", "Page", "Activer / Désactiver", "Terminé"
     },
     /* 3: Spanish */
     {
@@ -249,12 +272,16 @@ static const SpflLang g_spfl_langs[8] = {
         "Copiar Juego de USB a SSD (Más rápido)", "Limpiar Caché Shader (RADV / DXVK)",
         "Prueba de Servidor Online y Ping", "Probar Micrófono (DualSense / Auriculares)",
         "GITHUB ISSUES", "APOYAR EN KO-FI", "Escanea con la cámara del móvil",
+        "SELECCIONAR QR", "Reportar errores en GitHub", "Apoyar al desarrollador (Ko-fi)",
         "Motor de Juego (dt18_all.cpk)", "Color de Tema y Marcador",
         "Perfil de Iluminación (LUT)", "Iconos de Mando (HUD)",
         "Equipos Clásicos y Leyendas", "Modo Puerta Cerrada (Sin Público)",
         "Repeticiones de Goles", "Música de Fondo (Pack BGM)",
         "Base Oficial (EDIT00000000)",
-        "Pestaña", "Navegar", "Cambiar", "Guardar y Salir", "Aplicar Ahora", "Aplicar y Salir", "Volver"
+        "Mantener actual", "Restaurar v1.20", "Listo — elige tus opciones y pulsa Aplicar Ahora.",
+        "GESTOR DE MODS SIDER",
+        "Pestaña", "Navegar", "Cambiar", "Guardar y Salir", "Aplicar Ahora", "Aplicar y Salir", "Volver",
+        "Explorar", "Página", "Activar / Desactivar", "Listo"
     },
     /* 4: Portuguese */
     {
@@ -279,12 +306,16 @@ static const SpflLang g_spfl_langs[8] = {
         "Copiar Jogo do USB para SSD", "Limpar Cache Shader (RADV / DXVK)",
         "Teste de Servidor Online e Ping", "Testar Microfone (DualSense / Headset)",
         "GITHUB ISSUES", "APOIAR NO KO-FI", "Escaneie com a câmera do celular",
+        "ESCOLHER QR CODE", "Reportar bugs no GitHub", "Apoiar o desenvolvedor (Ko-fi)",
         "Motor de Jogo (dt18_all.cpk)", "Cor do Tema e Placar",
         "Perfil de Iluminação (LUT)", "Ícones do Controle (HUD)",
         "Times Clássicos e Lendas", "Portões Fechados (Estádios Vazios)",
         "Replays e Melhores Momentos", "Música de Fundo (Pack BGM)",
         "Base Oficial (EDIT00000000)",
-        "Aba", "Navegar", "Alterar", "Salvar e Voltar", "Aplicar Agora", "Aplicar e Sair", "Voltar"
+        "Manter atual", "Restaurar v1.20", "Pronto — escolha as opções abaixo e clique em Aplicar.",
+        "GERENCIADOR SIDER",
+        "Aba", "Navegar", "Alterar", "Salvar e Voltar", "Aplicar Agora", "Aplicar e Sair", "Voltar",
+        "Navegar", "Página", "Ativar / Desativar", "Concluir"
     },
     /* 5: Turkish */
     {
@@ -309,12 +340,16 @@ static const SpflLang g_spfl_langs[8] = {
         "Oyunu USB'den SSD'ye Kopyala", "Shader Önbelleğini Temizle",
         "Online Sunucu ve Ping Testi", "Mikrofon Testi (DualSense / Kulaklık)",
         "GITHUB SORUNLARI", "KO-FI DESTEK", "Telefon kamerasıyla tara",
+        "QR KOD SEÇ", "GitHub'da Sorun Bildir", "Geliştiriciyi Destekle (Ko-fi)",
         "Oynanış Motoru (dt18_all.cpk)", "Menü ve Skor Tabelası Rengi",
         "Aydınlatma Profili (LUT)", "Kontrolcü Tuş Simgeleri (HUD)",
         "Klasik Takımlar ve Efsaneler", "Seyircisiz Mod (Boş Stadyumlar)",
         "Gol Tekrarları", "Arka Plan Müziği (BGM Paketi)",
         "Resmi Veritabanı (EDIT00000000)",
-        "Sekme", "Gezin", "Değiştir", "Kaydet ve Çık", "Şimdi Uygula", "Uygula ve Çık", "Geri"
+        "Mevcut Kalsın", "v1.20 Geri Yükle", "Hazır — seçenekleri seçin ve Şimdi Uygula'ya basın.",
+        "SİDER MOD YÖNETİCİSİ",
+        "Sekme", "Gezin", "Değiştir", "Kaydet ve Çık", "Şimdi Uygula", "Uygula ve Çık", "Geri",
+        "Gezin", "Sayfa", "Aç / Kapat", "Tamam"
     },
     /* 6: Italian */
     {
@@ -339,12 +374,16 @@ static const SpflLang g_spfl_langs[8] = {
         "Copia Gioco da USB a SSD", "Pulisci Cache Shader (RADV / DXVK)",
         "Test Server Online e Ping", "Test Microfono (DualSense / Cuffie)",
         "GITHUB ISSUES", "SUPPORTA SU KO-FI", "Scansiona con lo smartphone",
+        "SELEZIONA QR CODE", "Segnala bug su GitHub", "Supporta lo sviluppatore (Ko-fi)",
         "Motore Gameplay (dt18_all.cpk)", "Colore Tema e Tabellone",
         "Profilo Illuminazione (LUT)", "Icone Controller (HUD)",
         "Squadre Classiche e Leggende", "Porte Chiuse (Stadi Vuoti)",
         "Replay Gol e Azioni", "Musica di Sottofondo (Pack BGM)",
         "Database Ufficiale (EDIT00000000)",
-        "Scheda", "Naviga", "Cambia", "Salva ed Esci", "Applica Ora", "Applica ed Esci", "Indietro"
+        "Mantieni attuale", "Ripristina v1.20", "Pronto — scegli le opzioni e premi Applica Ora.",
+        "GESTORE MOD SIDER",
+        "Scheda", "Naviga", "Cambia", "Salva ed Esci", "Applica Ora", "Applica ed Esci", "Indietro",
+        "Sfoglia", "Pagina", "Attiva / Disattiva", "Fatto"
     },
     /* 7: German */
     {
@@ -369,12 +408,16 @@ static const SpflLang g_spfl_langs[8] = {
         "Spiel von USB auf SSD kopieren", "Shader-Cache leeren (RADV / DXVK)",
         "Online-Server & Ping-Test", "Mikrofon testen (DualSense / Headset)",
         "GITHUB ISSUES", "AUF KO-FI UNTERSTÜTZEN", "Mit Handykamera scannen",
+        "QR-CODE WÄHLEN", "Fehler auf GitHub melden", "Entwickler unterstützen (Ko-fi)",
         "Gameplay-Engine (dt18_all.cpk)", "Menü- & Anzeigetafel-Farbe",
         "Beleuchtungsprofil (LUT)", "Controller-Symbole (HUD)",
         "Klassische Teams & Legenden", "Geisterspiele (Leere Stadien)",
         "Tor-Wiederholungen", "Hintergrundmusik (BGM-Paket)",
         "Offizielle Datenbank (EDIT00000000)",
-        "Tab", "Navigieren", "Ändern", "Speichern", "Anwenden", "Anwenden & Zurück", "Zurück"
+        "Beibehalten", "v1.20 wiederherstellen", "Bereit — Optionen wählen und Anwenden drücken.",
+        "SIDER MOD-MANAGER",
+        "Tab", "Navigieren", "Ändern", "Speichern", "Anwenden", "Anwenden & Zurück", "Zurück",
+        "Durchsuchen", "Seite", "EIN / AUS", "Fertig"
     }
 };
 
@@ -515,6 +558,8 @@ static int spfl_shape_utf8_to_visual(const char *utf8, uint32_t *vis, int cap)
         if (!f) {
             if (cp == '(') cp = ')';
             else if (cp == ')') cp = '(';
+            else if (cp == '[') cp = ']';
+            else if (cp == ']') cp = '[';
             shaped[sn++] = cp;
             continue;
         }
